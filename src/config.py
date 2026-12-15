@@ -198,6 +198,7 @@ def generate_content_with_retry(
     contents: Any,
     config: Any,
     max_retries: int = 0,
+    max_total_seconds: float = 45.0,
 ) -> Any:
     """Call Gemini generate_content with model fallback across healthy free-tier models."""
     import time
@@ -216,9 +217,12 @@ def generate_content_with_retry(
         if candidate and candidate not in candidates:
             candidates.append(candidate)
 
+    deadline = time.monotonic() + max_total_seconds
     last_exc: Optional[Exception] = None
     for target_model in candidates:
         for attempt in range(max_retries + 1):
+            if time.monotonic() >= deadline and last_exc is not None:
+                raise last_exc
             try:
                 return client.models.generate_content(
                     model=target_model,

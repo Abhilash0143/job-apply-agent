@@ -15,6 +15,8 @@ from playwright.sync_api import sync_playwright
 from src.config import (
     TEMPLATES_DIR,
     CandidateProfile,
+    TailoredExperienceBullets,
+    TailoredProjectBullets,
     TailoredResumeContent,
     create_gemini_client,
     generate_content_with_retry,
@@ -29,10 +31,10 @@ from src.db import (
 
 _TAILOR_SYSTEM_INSTRUCTION = """You are a strict, zero-fabrication technical resume tailoring assistant.
 Given a verified CandidateProfile JSON and a target job posting, tailor ONLY:
-1. tailored_summary: A concise 2-3 sentence summary aligned to the target role using only verified experience and skills.
-2. selected_skills: A prioritized subset (max 16) of skills that already exist in CandidateProfile.skills.
-3. tailored_experience: Reordered/tightened bullet points for each (company, title) pair from CandidateProfile.experience, keeping every metric, technology, and claim 100% faithful to the original facts. Keep total bullets concise so the resume fits on 1 page.
-4. tailored_projects: Tightened bullet points for relevant projects from CandidateProfile.projects.
+1. tailored_summary: A strong, role-aligned 3-4 sentence professional summary highlighting verified years of experience, core tech stack matching the job, and key measurable outcomes from CandidateProfile.
+2. selected_skills: Reorder ALL verified skills from CandidateProfile.skills (up to 30), placing the skills most relevant to the target job first. Do not drop valid technical skills that help ATS matching.
+3. tailored_experience: Sharpen and reorder bullet points for EVERY (company, title) pair in CandidateProfile.experience using strong action verbs and relevant job-description terminology where truthful, preserving every real metric, scale, and technology.
+4. tailored_projects: Sharpen bullet points for EVERY project in CandidateProfile.projects, emphasizing architecture, APIs, databases, and measurable impact aligned to the target role.
 
 Strict prohibitions:
 - NEVER invent new employers, titles, dates, degrees, certifications, projects, skills, or unverified numeric metrics.
@@ -71,7 +73,8 @@ def generate_tailored_content(
 
     response = generate_content_with_retry(
         gemini_client,
-        model=model or settings.gemini_model,
+        model=model or settings.gemini_lite_model,
+        fallback_model=settings.gemini_model,
         contents=prompt,
         config=types.GenerateContentConfig(
             system_instruction=_TAILOR_SYSTEM_INSTRUCTION,
@@ -79,6 +82,7 @@ def generate_tailored_content(
             response_mime_type="application/json",
             response_schema=TailoredResumeContent,
         ),
+        max_total_seconds=25.0,
     )
     if getattr(response, "parsed", None) is not None:
         if isinstance(response.parsed, TailoredResumeContent):
@@ -87,6 +91,76 @@ def generate_tailored_content(
     if not response.text:
         raise RuntimeError("Gemini returned an empty response while tailoring resume.")
     return TailoredResumeContent.model_validate_json(response.text)
+
+
+def heuristic_tailor_content(
+    profile: CandidateProfile,
+    job: dict[str, Any],
+) -> TailoredResumeContent:
+    """Deterministic fact-preserving tailoring fallback when Gemini hits 503/504."""
+    jd_blob = f"{job.get('title', '')} {job.get('description', '')}".lower()
+    jd_tokens = {tok for tok in re.findall(r"[a-z0-9.+#]+", jd_blob) if len(tok) >= 3}
+
+    matched_skills: list[str] = []
+    other_skills: list[str] = []
+    for skill in profile.skills:
+        clean = skill.strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        core = low.removesuffix(".js")
+        if low in jd_blob or (len(core) >= 3 and core in jd_blob):
+            matched_skills.append(clean)
+        else:
+            other_skills.append(clean)
+
+    ordered_skills = matched_skills + other_skills
+
+    def _rank_bullets(bullets: list[str]) -> list[str]:
+        def _score(b: str) -> int:
+            b_tokens = set(re.findall(r"[a-z0-9.+#]+", b.lower()))
+            return len(b_tokens & jd_tokens)
+
+        return sorted(bullets, key=_score, reverse=True)
+
+    tailored_exp = [
+        TailoredExperienceBullets(
+            company=exp.company,
+            title=exp.title,
+            bullets=_rank_bullets(list(exp.highlights)),
+        )
+        for exp in profile.experience
+    ]
+    tailored_proj = [
+        TailoredProjectBullets(
+            name=proj.name,
+            bullets=_rank_bullets(list(proj.highlights)),
+        )
+        for proj in profile.projects
+    ]
+
+    top_skills_str = ", ".join((matched_skills or ordered_skills)[:6])
+    role_title = (job.get("title") or profile.headline or "Software Engineer").strip()
+    base_summary = (profile.summary or "").strip()
+    if base_summary:
+        summary = (
+            f"{base_summary} Targeting the {role_title} role with verified hands-on experience in "
+            f"{top_skills_str}."
+            if top_skills_str
+            else base_summary
+        )
+    else:
+        yrs = f"{int(profile.years_of_experience)}+ years" if profile.years_of_experience else "Hands-on"
+        summary = (
+            f"{yrs} software developer specializing in {top_skills_str}, aligned to {role_title}."
+        )
+
+    return TailoredResumeContent(
+        tailored_summary=summary,
+        selected_skills=ordered_skills,
+        tailored_experience=tailored_exp,
+        tailored_projects=tailored_proj,
+    )
 
 
 def merge_profile_and_tailoring(
@@ -106,14 +180,22 @@ def merge_profile_and_tailoring(
     )
 
     # Structural fields always come strictly from profile_obj (never LLM-generated).
+    # Prioritize tailored skill ordering first, then preserve remaining verified skills.
     verified_skills_map = {s.strip().lower(): s.strip() for s in profile_obj.skills if s.strip()}
     if tailored_obj and tailored_obj.selected_skills:
-        filtered_skills = [
-            verified_skills_map[s.strip().lower()]
-            for s in tailored_obj.selected_skills
-            if s.strip().lower() in verified_skills_map
-        ]
-        skills = filtered_skills or list(profile_obj.skills)
+        seen_lower: set[str] = set()
+        prioritized: list[str] = []
+        for s in tailored_obj.selected_skills:
+            low = s.strip().lower()
+            if low in verified_skills_map and low not in seen_lower:
+                prioritized.append(verified_skills_map[low])
+                seen_lower.add(low)
+        for orig in profile_obj.skills:
+            low = orig.strip().lower()
+            if low and low not in seen_lower:
+                prioritized.append(orig.strip())
+                seen_lower.add(low)
+        skills = prioritized or list(profile_obj.skills)
     else:
         skills = list(profile_obj.skills)
 
@@ -161,6 +243,7 @@ def render_resume_html(
     *,
     template_dir: Optional[Path] = None,
     template_name: str = "resume_template.html",
+    compact: bool = False,
 ) -> str:
     """Render the single-column ATS resume template using Jinja2."""
     env = Environment(
@@ -168,7 +251,7 @@ def render_resume_html(
         autoescape=select_autoescape(["html", "xml"]),
     )
     template = env.get_template(template_name)
-    return template.render(**merged_context)
+    return template.render(**merged_context, compact=compact)
 
 
 def count_pdf_pages(pdf_bytes: bytes) -> int:
@@ -185,7 +268,10 @@ def compile_html_to_pdf(
 ) -> tuple[bytes, dict[str, Any]]:
     """Compile HTML into an A4 PDF using Playwright Chromium and inspect single-page fit."""
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
+        browser = pw.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
+        )
         try:
             # A4 width at 96 DPI (~794px), height ~1123px
             page = browser.new_page(viewport={"width": 794, "height": 1123})
@@ -260,10 +346,26 @@ def tailor_resume_for_job(
     job = job_res.data[0]
 
     profile = CandidateProfile.model_validate(profile_row["profile_json"])
-    tailored = generate_tailored_content(profile, job, client=gemini_client)
+    tailoring_mode = "gemini"
+    try:
+        tailored = generate_tailored_content(profile, job, client=gemini_client)
+    except Exception as exc:
+        msg = str(exc)
+        is_transient = any(
+            code in msg
+            for code in ("503", "504", "429", "UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED", "timed out")
+        )
+        if not is_transient:
+            raise
+        tailoring_mode = "heuristic_fallback"
+        tailored = heuristic_tailor_content(profile, job)
+
     merged = merge_profile_and_tailoring(profile, tailored)
-    html_content = render_resume_html(merged)
+    html_content = render_resume_html(merged, compact=False)
     pdf_bytes, metrics = compile_html_to_pdf(html_content, output_path=output_pdf_path)
+    if metrics.get("page_count", 1) > 1:
+        html_content = render_resume_html(merged, compact=True)
+        pdf_bytes, metrics = compile_html_to_pdf(html_content, output_path=output_pdf_path)
 
     storage_path: Optional[str] = None
     pdf_url: Optional[str] = None
@@ -314,7 +416,7 @@ def tailor_resume_for_job(
             job_id=job_id,
             action="TAILORED",
             status="SUCCESS",
-            details=metrics,
+            details={**metrics, "tailoring_mode": tailoring_mode},
             client=sb,
         )
 
@@ -322,6 +424,7 @@ def tailor_resume_for_job(
         "dry_run": dry_run,
         "user_id": user_id,
         "job_id": job_id,
+        "tailoring_mode": tailoring_mode,
         "storage_path": storage_path,
         "pdf_url": pdf_url,
         "metrics": metrics,
