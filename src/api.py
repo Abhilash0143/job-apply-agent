@@ -173,8 +173,32 @@ async def tailor_job_endpoint(request: Request) -> JSONResponse:
     try:
         user_id = _authenticate_request(request)
         job_id = request.path_params["job_id"]
+        body: dict[str, Any] = {}
+        try:
+            parsed = await request.json()
+            if isinstance(parsed, dict):
+                body = parsed
+        except Exception:
+            body = {}
+
+        custom_instructions = str(body.get("custom_instructions") or "").strip() or None
+        raw_extra = body.get("extra_keywords")
+        extra_keywords = (
+            [str(k).strip() for k in raw_extra if str(k).strip()]
+            if isinstance(raw_extra, list)
+            else None
+        )
+        save_extra = bool(body.get("save_extra_keywords", False))
+
         res = await anyio.to_thread.run_sync(
-            lambda: tailor_resume_for_job(user_id=user_id, job_id=job_id, dry_run=False)
+            lambda: tailor_resume_for_job(
+                user_id=user_id,
+                job_id=job_id,
+                dry_run=False,
+                custom_instructions=custom_instructions,
+                extra_keywords=extra_keywords,
+                save_extra_keywords_to_profile=save_extra,
+            )
         )
         return JSONResponse(
             {

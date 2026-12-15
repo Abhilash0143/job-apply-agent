@@ -11,6 +11,7 @@ import {
   MapPin,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Square,
 } from "lucide-react";
 import {
@@ -38,6 +39,7 @@ interface JobQueueProps {
   discovering: boolean;
   userId: string;
   accessToken: string;
+  candidateName: string;
   onSelectJobMobile: (job: JobRecord) => void;
   onBulkUpdateStatus: (jobIds: string[], status: JobStatus) => Promise<void>;
   onJobUpdated: (updated: JobRecord) => void;
@@ -55,6 +57,7 @@ export function JobQueue({
   discovering,
   userId,
   accessToken,
+  candidateName,
   onSelectJobMobile,
   onBulkUpdateStatus,
   onJobUpdated,
@@ -69,10 +72,22 @@ export function JobQueue({
   const [maxAgeDays, setMaxAgeDays] = useState<number>(15);
   const [onlyTailored, setOnlyTailored] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>("BEST_FIT");
+  const [filtersOpenMobile, setFiltersOpenMobile] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (workFilter !== "ALL") count += 1;
+    if (expFilter !== "ALL") count += 1;
+    if (sourceFilter !== "ALL") count += 1;
+    if (statusFilter !== "ACTIVE") count += 1;
+    if (maxAgeDays !== 15) count += 1;
+    if (onlyTailored) count += 1;
+    return count;
+  }, [workFilter, expFilter, sourceFilter, statusFilter, maxAgeDays, onlyTailored]);
 
   const visibleJobs = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -176,6 +191,16 @@ export function JobQueue({
     };
   }, [jobs, tailoredByJobId]);
 
+  function resetAllFilters() {
+    setSearch("");
+    setWorkFilter("ALL");
+    setExpFilter("ALL");
+    setSourceFilter("ALL");
+    setStatusFilter("ACTIVE");
+    setMaxAgeDays(15);
+    setOnlyTailored(false);
+  }
+
   function toggleOne(id: string) {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -205,86 +230,45 @@ export function JobQueue({
   }
 
   return (
-    <div className="space-y-4">
-      {/* Top Search & Action Strip */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
-        <div className="flex flex-col lg:flex-row gap-2.5">
+    <div className="space-y-3 sm:space-y-4">
+      {/* Search + Mobile Filter Toggle + Crawl Bar */}
+      <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xs space-y-3">
+        <div className="flex flex-col md:flex-row gap-2.5">
           <div className="relative flex-1">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search role, company, skill (React, Node.js, TypeScript), or city..."
+              placeholder="Search roles, companies, React, Node.js, Bengaluru..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-lg bg-slate-50 border border-slate-300 pl-10 pr-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
+              className="w-full rounded-lg bg-slate-50 border border-slate-300 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Work Mode"
-              value={workFilter}
-              onChange={(e) => setWorkFilter(e.target.value as WorkFilter)}
-              className="rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+          {/* Mobile Action Strip: Filters toggle, Sort, Crawl */}
+          <div className="flex items-center justify-between gap-2 md:hidden">
+            <button
+              type="button"
+              onClick={() => setFiltersOpenMobile((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer ${
+                filtersOpenMobile || activeFilterCount > 0
+                  ? "border-blue-600 bg-blue-50 text-blue-700"
+                  : "border-slate-300 bg-white text-slate-700"
+              }`}
             >
-              <option value="ALL">All Locations</option>
-              <option value="INDIA_LOCAL">India Onsite / Hybrid</option>
-              <option value="INDIA_REMOTE">India Remote</option>
-              <option value="GLOBAL_REMOTE">Global Remote</option>
-            </select>
-
-            <select
-              aria-label="Experience Level"
-              value={expFilter}
-              onChange={(e) => setExpFilter(e.target.value as ExpFilter)}
-              className="rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
-            >
-              <option value="ALL">All (≤2 yrs &amp; Freshers)</option>
-              <option value="INTERN_FRESHER">Intern / Fresher Only</option>
-              <option value="ZERO_TO_TWO">0–2 Years</option>
-            </select>
-
-            <select
-              aria-label="Posted Within"
-              value={maxAgeDays}
-              onChange={(e) => setMaxAgeDays(Number(e.target.value))}
-              className="rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
-            >
-              <option value={1}>Last 24 hours</option>
-              <option value={3}>Last 3 days</option>
-              <option value={7}>Last 7 days</option>
-              <option value={15}>Last 15 days</option>
-            </select>
-
-            <select
-              aria-label="Job Source"
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
-              className="rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
-            >
-              <option value="ALL">All Sources</option>
-              <option value="ATS">Direct Company ATS</option>
-              <option value="REMOTE">Global Remote Feeds</option>
-              <option value="BOARD">Job Boards</option>
-            </select>
-
-            <select
-              aria-label="Status"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-lg bg-white border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
-            >
-              <option value="ACTIVE">All Active</option>
-              <option value="DISCOVERED">New</option>
-              <option value="SHORTLISTED">Saved</option>
-              <option value="SUBMITTED">Applied</option>
-              <option value="ARCHIVED">Archived</option>
-            </select>
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filters</span>
+              {activeFilterCount > 0 && (
+                <span className="rounded-full bg-blue-600 text-white px-1.5 py-0.2 text-[10px]">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
 
             <div className="inline-flex items-center gap-1 rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs text-slate-700">
               <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
               <select
-                aria-label="Sort"
+                aria-label="Sort Jobs"
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
                 className="bg-transparent font-medium focus:outline-none"
@@ -293,35 +277,163 @@ export function JobQueue({
                 <option value="NEWEST">Newest First</option>
               </select>
             </div>
+
+            <button
+              type="button"
+              disabled={discovering}
+              onClick={() => void onDiscoverLatest()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white cursor-pointer ml-auto"
+            >
+              {discovering ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>{discovering ? "Crawling..." : "Crawl"}</span>
+            </button>
           </div>
         </div>
 
-        {/* Summary & Quick Toggles */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-slate-600">
+        {/* Structured Filters Grid: Collapsible on Mobile, Always Open on Desktop */}
+        <div className={`${filtersOpenMobile ? "block" : "hidden"} md:block pt-2 md:pt-0 border-t md:border-t-0 border-slate-100`}>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            <label className="block space-y-1">
+              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Location
+              </span>
+              <select
+                aria-label="Work Mode"
+                value={workFilter}
+                onChange={(e) => setWorkFilter(e.target.value as WorkFilter)}
+                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+              >
+                <option value="ALL">All Locations</option>
+                <option value="INDIA_LOCAL">India Onsite / Hybrid</option>
+                <option value="INDIA_REMOTE">India Remote</option>
+                <option value="GLOBAL_REMOTE">Global Remote</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Experience
+              </span>
+              <select
+                aria-label="Experience Level"
+                value={expFilter}
+                onChange={(e) => setExpFilter(e.target.value as ExpFilter)}
+                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+              >
+                <option value="ALL">All (≤2 yrs &amp; Freshers)</option>
+                <option value="INTERN_FRESHER">Intern / Fresher Only</option>
+                <option value="ZERO_TO_TWO">0–2 Years</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Posted
+              </span>
+              <select
+                aria-label="Posted Within"
+                value={maxAgeDays}
+                onChange={(e) => setMaxAgeDays(Number(e.target.value))}
+                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+              >
+                <option value={1}>Last 24 hours</option>
+                <option value={3}>Last 3 days</option>
+                <option value={7}>Last 7 days</option>
+                <option value={15}>Last 15 days</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Source
+              </span>
+              <select
+                aria-label="Job Source"
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
+                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+              >
+                <option value="ALL">All Sources</option>
+                <option value="ATS">Direct Company ATS</option>
+                <option value="REMOTE">Global Remote Feeds</option>
+                <option value="BOARD">Job Boards</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1">
+              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Status
+              </span>
+              <select
+                aria-label="Status"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+              >
+                <option value="ACTIVE">All Active</option>
+                <option value="DISCOVERED">New</option>
+                <option value="SHORTLISTED">Saved</option>
+                <option value="SUBMITTED">Applied</option>
+                <option value="ARCHIVED">Archived</option>
+              </select>
+            </label>
+
+            <div className="hidden md:flex items-center gap-1 rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs text-slate-700">
+              <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              <select
+                aria-label="Sort"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className="w-full bg-transparent font-medium focus:outline-none"
+              >
+                <option value="BEST_FIT">Best Match</option>
+                <option value="NEWEST">Newest First</option>
+              </select>
+            </div>
+          </div>
+
+          {activeFilterCount > 0 && (
+            <div className="mt-2.5 flex justify-end md:hidden">
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="text-xs font-semibold text-blue-600 hover:text-blue-700 cursor-pointer"
+              >
+                Reset filters
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Stats & Quick Actions Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-slate-600">
             <span>
-              <strong className="text-slate-900">{visibleJobs.length}</strong> matching roles
+              <strong className="text-slate-900">{visibleJobs.length}</strong> roles
             </span>
             <span className="text-slate-300">&bull;</span>
             <span>{stats.india} India</span>
             <span className="text-slate-300">&bull;</span>
-            <span>{stats.remote} Global Remote</span>
-            <span className="text-slate-300">&bull;</span>
+            <span>{stats.remote} Global</span>
             <button
               type="button"
               onClick={() => setOnlyTailored((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-medium transition cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
                 onlyTailored
                   ? "border-blue-600 bg-blue-50 text-blue-700"
                   : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
               }`}
             >
               <FileCheck2 className="h-3 w-3" />
-              Tailored PDFs ({stats.tailored})
+              PDFs ({stats.tailored})
             </button>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={toggleAllVisible}
@@ -332,14 +444,14 @@ export function JobQueue({
               ) : (
                 <Square className="h-4 w-4 text-slate-400" />
               )}
-              Select all
+              <span>Select all</span>
             </button>
 
             <button
               type="button"
               disabled={discovering}
               onClick={() => void onDiscoverLatest()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
             >
               {discovering ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -354,14 +466,14 @@ export function JobQueue({
 
       {/* Bulk Action Strip */}
       {selectedIds.size > 0 && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-blue-900">{selectedIds.size} jobs selected</span>
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-blue-900">{selectedIds.size} selected</span>
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={bulkBusy}
               onClick={() => void runBulk("SHORTLISTED")}
-              className="inline-flex items-center gap-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 px-3 py-1.5 font-semibold text-blue-800 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 px-2.5 py-1.5 font-semibold text-blue-800 cursor-pointer"
             >
               <Bookmark className="h-3.5 w-3.5" /> Save
             </button>
@@ -369,15 +481,15 @@ export function JobQueue({
               type="button"
               disabled={bulkBusy}
               onClick={() => void runBulk("SUBMITTED")}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 font-semibold text-white cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 font-semibold text-white cursor-pointer"
             >
-              <CheckCircle2 className="h-3.5 w-3.5" /> Mark Applied
+              <CheckCircle2 className="h-3.5 w-3.5" /> Applied
             </button>
             <button
               type="button"
               disabled={bulkBusy}
               onClick={() => void runBulk("ARCHIVED")}
-              className="inline-flex items-center gap-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 px-3 py-1.5 font-medium text-slate-700 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 px-2.5 py-1.5 font-medium text-slate-700 cursor-pointer"
             >
               <Archive className="h-3.5 w-3.5" /> Archive
             </button>
@@ -398,12 +510,20 @@ export function JobQueue({
           Loading job listings...
         </div>
       ) : visibleJobs.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-12 text-center space-y-2">
+        <div className="rounded-xl border border-slate-200 bg-white p-8 sm:p-12 text-center space-y-2.5">
           <p className="text-sm font-semibold text-slate-800">No jobs match your current filters.</p>
           <p className="text-xs text-slate-500">
-            Broaden your search filters or click <strong>Crawl Latest Jobs</strong> to fetch new
-            India and Global Remote openings.
+            Broaden your filters or click <strong>Crawl Latest Jobs</strong> to fetch new openings.
           </p>
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
+            >
+              Clear All Filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -427,29 +547,14 @@ export function JobQueue({
                       onSelectJobMobile(job);
                     }
                   }}
-                  className={`rounded-xl border p-3.5 transition cursor-pointer bg-white ${
+                  className={`rounded-xl border p-3.5 transition cursor-pointer bg-white space-y-2.5 ${
                     isActive
                       ? "border-blue-600 ring-1 ring-blue-600 shadow-xs"
                       : "border-slate-200 hover:border-slate-300"
                   }`}
                 >
+                  {/* Top Row: Avatar + Title/Company + Fit Badge */}
                   <div className="flex items-start gap-3">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleOne(job.id);
-                      }}
-                      className="mt-1 text-slate-400 hover:text-blue-600 shrink-0 cursor-pointer"
-                      aria-label={`Select ${job.title}`}
-                    >
-                      {checked ? (
-                        <CheckSquare className="h-4 w-4 text-blue-600" />
-                      ) : (
-                        <Square className="h-4 w-4" />
-                      )}
-                    </button>
-
                     <div
                       className={`h-9 w-9 rounded-lg ${companyBadgeColor(
                         job.company
@@ -474,48 +579,75 @@ export function JobQueue({
                         {job.company}
                       </div>
 
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
                         {job.location && (
-                          <span className="inline-flex items-center gap-1 truncate max-w-[180px]">
+                          <span className="inline-flex items-center gap-1 truncate max-w-[190px]">
                             <MapPin className="h-3 w-3 text-slate-400 shrink-0" />
                             {job.location}
                           </span>
                         )}
-                        <span>{formatAgeLabel(job.posted_at)}</span>
+                        <span>&bull; {formatAgeLabel(job.posted_at)}</span>
                       </div>
+                    </div>
+                  </div>
 
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                        <span className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${wm.cls}`}>
-                          {wm.label}
-                        </span>
-                        {expBadge && (
-                          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                            {expBadge}
-                          </span>
-                        )}
-                        {job.status !== "DISCOVERED" && (
-                          <span className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${st.cls}`}>
-                            {st.label}
-                          </span>
-                        )}
-                        {tailoredRow && (
-                          <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
-                            <FileCheck2 className="h-3 w-3" />
-                            PDF Ready
-                          </span>
-                        )}
-                        {applyHref && (
-                          <a
-                            href={applyHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700 lg:hidden"
-                          >
-                            Apply <ExternalLink className="h-3 w-3" />
-                          </a>
-                        )}
-                      </div>
+                  {/* Badges Row */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${wm.cls}`}>
+                      {wm.label}
+                    </span>
+                    {expBadge && (
+                      <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                        {expBadge}
+                      </span>
+                    )}
+                    {job.status !== "DISCOVERED" && (
+                      <span className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${st.cls}`}>
+                        {st.label}
+                      </span>
+                    )}
+                    {tailoredRow && (
+                      <span className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                        <FileCheck2 className="h-3 w-3" />
+                        PDF Ready
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Card Footer: Select checkbox + Direct Apply on Mobile */}
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleOne(job.id);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 hover:text-blue-600 cursor-pointer"
+                      aria-label={`Select ${job.title}`}
+                    >
+                      {checked ? (
+                        <CheckSquare className="h-3.5 w-3.5 text-blue-600" />
+                      ) : (
+                        <Square className="h-3.5 w-3.5 text-slate-400" />
+                      )}
+                      <span>{checked ? "Selected" : "Select"}</span>
+                    </button>
+
+                    <div className="flex items-center gap-3 lg:hidden">
+                      <span className="text-[11px] font-semibold text-blue-600">
+                        Tailor &amp; Details
+                      </span>
+                      {applyHref && (
+                        <a
+                          href={applyHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-blue-700"
+                        >
+                          Apply <ExternalLink className="h-3 w-3" />
+                        </a>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -530,6 +662,7 @@ export function JobQueue({
                 job={activeJob}
                 userId={userId}
                 accessToken={accessToken}
+                candidateName={candidateName}
                 initialTailored={tailoredByJobId[activeJob.id] || null}
                 onJobUpdated={onJobUpdated}
                 onTailoredUpdated={onTailoredUpdated}

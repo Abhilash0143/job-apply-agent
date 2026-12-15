@@ -112,14 +112,25 @@ export interface TailorResumeResponse {
   keyword_match_pct?: number;
 }
 
+export interface TailorResumeOptions {
+  custom_instructions?: string;
+  extra_keywords?: string[];
+  save_extra_keywords?: boolean;
+}
+
 export async function tailorResumeViaBackend(
   accessToken: string,
-  jobId: string
+  jobId: string,
+  options?: TailorResumeOptions
 ): Promise<TailorResumeResponse> {
   return authedFetch<TailorResumeResponse>(
     `/jobs/${jobId}/tailor`,
     accessToken,
-    { method: "POST" }
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(options || {}),
+    }
   );
 }
 

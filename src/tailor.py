@@ -30,16 +30,17 @@ from src.db import (
     upload_user_file,
 )
 
-_TAILOR_SYSTEM_INSTRUCTION = """You are a strict, zero-fabrication technical resume tailoring assistant.
-Given a verified CandidateProfile JSON and a target job posting, tailor ONLY:
-1. tailored_summary: A strong, role-aligned 3-4 sentence professional summary highlighting verified years of experience, core tech stack matching the job, and key measurable outcomes from CandidateProfile.
-2. selected_skills: Reorder ALL verified skills from CandidateProfile.skills (up to 30), placing the skills most relevant to the target job first. Do not drop valid technical skills that help ATS matching.
-3. tailored_experience: Sharpen and reorder bullet points for EVERY (company, title) pair in CandidateProfile.experience using strong action verbs and relevant job-description terminology where truthful, preserving every real metric, scale, and technology.
-4. tailored_projects: Sharpen bullet points for EVERY project in CandidateProfile.projects, emphasizing architecture, APIs, databases, and measurable impact aligned to the target role.
+_TAILOR_SYSTEM_INSTRUCTION = """You are a strict, zero-fabrication technical resume tailoring assistant whose goal is maximum honest ATS job-description alignment (targeting 75%-85%+ keyword match).
+Given a verified CandidateProfile JSON, a target job posting, and optional candidate tailoring instructions:
+1. tailored_summary: Write a punchy, role-aligned 3-4 sentence professional summary matching the target role title, verified years of experience, and weaving in the job description's core technologies, domain terms, and architecture keywords truthfully.
+2. selected_skills: Include and reorder ALL verified skills from CandidateProfile.skills (up to 35), placing every skill and technical keyword mentioned in the job description first so ATS parsers score maximum match. Keep valid technical skills rather than dropping them.
+3. tailored_experience: Rewrite and sharpen bullet points for EVERY (company, title) pair in CandidateProfile.experience using strong action verbs and exact terminology from the job description (such as RESTful APIs, CI/CD, unit testing, microservices, responsive UI, state management, etc.) wherever truthfully supported by what the candidate built, preserving every real metric, scale, and technology.
+4. tailored_projects: Sharpen bullet points for EVERY project in CandidateProfile.projects, weaving relevant JD stack terminology, API design, database work, testing, and measurable outcomes aligned to the target role.
 
 Strict prohibitions:
-- NEVER invent new employers, titles, dates, degrees, certifications, projects, skills, or unverified numeric metrics.
+- NEVER invent new employers, titles, dates, degrees, certifications, projects, or fake numeric metrics.
 - NEVER modify company names, job titles, or project names.
+- Only include skills/keywords present in CandidateProfile.skills (which already includes any extra skills explicitly approved by the candidate).
 """
 
 
@@ -47,10 +48,34 @@ def _get_gemini_client(api_key: Optional[str] = None) -> genai.Client:
     return create_gemini_client(api_key=api_key)
 
 
+def _merge_extra_skills(
+    profile: CandidateProfile,
+    extra_keywords: Optional[list[str]],
+) -> tuple[CandidateProfile, list[str]]:
+    """Return a copy of CandidateProfile with user-approved extra keywords merged cleanly."""
+    if not extra_keywords:
+        return profile, []
+    existing_lower = {s.strip().lower() for s in profile.skills if s.strip()}
+    added: list[str] = []
+    merged_skills = list(profile.skills)
+    for kw in extra_keywords:
+        clean = str(kw).strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low not in existing_lower:
+            existing_lower.add(low)
+            merged_skills.append(clean)
+            added.append(clean)
+    return profile.model_copy(update={"skills": merged_skills}), added
+
+
 def generate_tailored_content(
     profile: CandidateProfile | dict[str, Any],
     job: dict[str, Any],
     *,
+    custom_instructions: Optional[str] = None,
+    target_keywords: Optional[list[str]] = None,
     client: Optional[genai.Client] = None,
     model: Optional[str] = None,
 ) -> TailoredResumeContent:
@@ -63,6 +88,17 @@ def generate_tailored_content(
         else CandidateProfile.model_validate(profile)
     )
 
+    instructions_block = (
+        f"\nCandidate Custom Requirements / Emphasis Instructions:\n{custom_instructions.strip()}\n"
+        if custom_instructions and custom_instructions.strip()
+        else ""
+    )
+    keywords_block = (
+        f"\nPriority JD Keywords to Cover Where Truthful:\n{', '.join(target_keywords[:25])}\n"
+        if target_keywords
+        else ""
+    )
+
     prompt = (
         f"Verified CandidateProfile JSON:\n{profile_obj.model_dump_json()}\n\n"
         f"Target Job Posting:\n"
@@ -70,6 +106,8 @@ def generate_tailored_content(
         f"- Company: {job.get('company', '')}\n"
         f"- Location: {job.get('location') or ''}\n"
         f"- Description:\n{(job.get('description') or '')[:6000]}"
+        f"{keywords_block}"
+        f"{instructions_block}"
     )
 
     response = generate_content_with_retry(
@@ -97,10 +135,14 @@ def generate_tailored_content(
 def heuristic_tailor_content(
     profile: CandidateProfile,
     job: dict[str, Any],
+    *,
+    custom_instructions: Optional[str] = None,
+    priority_keywords: Optional[list[str]] = None,
 ) -> TailoredResumeContent:
     """Deterministic fact-preserving tailoring fallback when Gemini hits 503/504."""
     jd_blob = f"{job.get('title', '')} {job.get('description', '')}".lower()
     jd_tokens = {tok for tok in re.findall(r"[a-z0-9.+#]+", jd_blob) if len(tok) >= 3}
+    priority_lower = {k.strip().lower() for k in (priority_keywords or []) if k.strip()}
 
     matched_skills: list[str] = []
     other_skills: list[str] = []
@@ -110,7 +152,7 @@ def heuristic_tailor_content(
             continue
         low = clean.lower()
         core = low.removesuffix(".js")
-        if low in jd_blob or (len(core) >= 3 and core in jd_blob):
+        if low in priority_lower or low in jd_blob or (len(core) >= 3 and core in jd_blob):
             matched_skills.append(clean)
         else:
             other_skills.append(clean)
@@ -140,20 +182,23 @@ def heuristic_tailor_content(
         for proj in profile.projects
     ]
 
-    top_skills_str = ", ".join((matched_skills or ordered_skills)[:6])
+    top_skills_str = ", ".join((matched_skills or ordered_skills)[:10])
     role_title = (job.get("title") or profile.headline or "Software Engineer").strip()
     base_summary = (profile.summary or "").strip()
+    req_note = ""
+    if custom_instructions and custom_instructions.strip():
+        req_note = f" Focus: {custom_instructions.strip()[:140]}."
     if base_summary:
         summary = (
             f"{base_summary} Targeting the {role_title} role with verified hands-on experience in "
-            f"{top_skills_str}."
+            f"{top_skills_str}.{req_note}"
             if top_skills_str
-            else base_summary
+            else f"{base_summary}{req_note}"
         )
     else:
         yrs = f"{int(profile.years_of_experience)}+ years" if profile.years_of_experience else "Hands-on"
         summary = (
-            f"{yrs} software developer specializing in {top_skills_str}, aligned to {role_title}."
+            f"{yrs} software developer specializing in {top_skills_str}, aligned to {role_title}.{req_note}"
         )
 
     return TailoredResumeContent(
@@ -365,15 +410,20 @@ _TECH_KEYWORDS_CANONICAL: list[tuple[str, str]] = [
     ("GCP", r"\bgcp\b|\bgoogle cloud\b"),
     ("Azure", r"\bazure\b"),
     ("Cloudflare", r"\bcloudflare\b"),
-    ("CI/CD", r"\bci/cd\b|\bgithub actions\b"),
+    ("CI/CD", r"\bci\s*/?\s*cd\b|\bgithub actions\b"),
     ("Git", r"\bgit\b"),
     ("Linux", r"\blinux\b"),
     ("Playwright", r"\bplaywright\b"),
     ("Cypress", r"\bcypress\b"),
     ("Jest", r"\bjest\b"),
     ("Pytest", r"\bpytest\b"),
+    ("Unit Testing", r"\bunit testing\b|\bautomated testing\b"),
     ("Microservices", r"\bmicroservices?\b"),
     ("WebSockets", r"\bwebsockets?\b"),
+    ("System Design", r"\bsystem design\b"),
+    ("Agile / Scrum", r"\bagile\b|\bscrum\b"),
+    ("OOP", r"\boop\b|\bobject[- ]oriented\b"),
+    ("Terraform", r"\bterraform\b"),
     ("LLM / GenAI", r"\bllms?\b|\bgenerative ai\b|\bgenai\b|\bopenai\b|\bgemini\b"),
     ("RAG", r"\brag\b|\bretrieval[- ]augmented\b"),
 ]
@@ -381,17 +431,18 @@ _TECH_KEYWORDS_CANONICAL: list[tuple[str, str]] = [
 
 def _flatten_resume_text(merged: dict[str, Any]) -> str:
     """Flatten merged resume sections into a searchable lowercase string."""
+    prof = merged.get("profile") if isinstance(merged.get("profile"), dict) else {}
     parts: list[str] = [
-        str(merged.get("headline") or ""),
+        str(prof.get("headline") or merged.get("headline") or ""),
         str(merged.get("summary") or ""),
-        " ".join(str(s) for s in (merged.get("prioritized_skills") or [])),
-        " ".join(str(s) for s in (merged.get("certifications") or [])),
+        " ".join(str(s) for s in (merged.get("skills") or merged.get("prioritized_skills") or [])),
+        " ".join(str(s) for s in (prof.get("certifications") or merged.get("certifications") or [])),
     ]
     for exp in merged.get("experience") or []:
         if isinstance(exp, dict):
-            parts.append(str(exp.get("role") or ""))
+            parts.append(str(exp.get("title") or exp.get("role") or ""))
             parts.append(str(exp.get("company") or ""))
-            parts.extend(str(b) for b in (exp.get("bullets") or []))
+            parts.extend(str(h) for h in (exp.get("highlights") or exp.get("bullets") or []))
     for proj in merged.get("projects") or []:
         if isinstance(proj, dict):
             parts.append(str(proj.get("name") or ""))
@@ -401,19 +452,13 @@ def _flatten_resume_text(merged: dict[str, Any]) -> str:
     for edu in merged.get("education") or []:
         if isinstance(edu, dict):
             parts.append(str(edu.get("degree") or ""))
-            parts.append(str(edu.get("field") or ""))
+            parts.append(str(edu.get("field_of_study") or edu.get("field") or ""))
     return " ".join(parts).lower()
 
 
-def compute_resume_keyword_coverage(
-    profile: CandidateProfile,
-    merged: dict[str, Any],
-    job: dict[str, Any],
-) -> dict[str, Any]:
-    """Compute matched/missing JD technical keywords present in the tailored resume."""
+def extract_jd_keywords(profile: CandidateProfile, job: dict[str, Any]) -> list[str]:
+    """Extract canonical technical & JD keywords from a job posting."""
     jd_text = f"{job.get('title') or ''} {job.get('description') or ''}".lower()
-    resume_text = _flatten_resume_text(merged)
-
     seen_lower: set[str] = set()
     jd_keywords: list[str] = []
 
@@ -426,12 +471,10 @@ def compute_resume_keyword_coverage(
             seen_lower.add(key)
             jd_keywords.append(clean)
 
-    # 1. Extract canonical technical keywords actually mentioned in the JD
     for label, pattern in _TECH_KEYWORDS_CANONICAL:
         if re.search(pattern, jd_text, flags=re.IGNORECASE):
             _add_kw(label)
 
-    # 2. Include candidate skills explicitly mentioned in the JD (covers niche frameworks/tools)
     for skill in profile.skills:
         s_clean = skill.strip()
         if not s_clean or len(s_clean) < 2:
@@ -440,11 +483,22 @@ def compute_resume_keyword_coverage(
         if re.search(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", jd_text):
             _add_kw(s_clean)
 
-    # 3. Fold in stored job matched/missing skills if sparse
     for kw_list_name in ("matched_skills", "missing_skills"):
         for kw in job.get(kw_list_name) or []:
             if isinstance(kw, str) and len(kw.strip()) >= 2:
                 _add_kw(kw)
+
+    return jd_keywords
+
+
+def compute_resume_keyword_coverage(
+    profile: CandidateProfile,
+    merged: dict[str, Any],
+    job: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute matched/missing JD technical keywords present in the tailored resume."""
+    resume_text = _flatten_resume_text(merged)
+    jd_keywords = extract_jd_keywords(profile, job)
 
     matched_keywords: list[str] = []
     missing_keywords: list[str] = []
@@ -478,6 +532,9 @@ def tailor_resume_for_job(
     dry_run: bool = False,
     output_pdf_path: Optional[str | Path] = None,
     gemini_client: Optional[genai.Client] = None,
+    custom_instructions: Optional[str] = None,
+    extra_keywords: Optional[list[str]] = None,
+    save_extra_keywords_to_profile: bool = False,
 ) -> dict[str, Any]:
     """Tailor a user's resume for a job, compile PDF, upload to Storage, and save DB row."""
     sb = get_supabase_client(use_service_role=True)
@@ -497,10 +554,35 @@ def tailor_resume_for_job(
         raise ValueError(f"Job {job_id} not found for user {user_id}.")
     job = job_res.data[0]
 
-    profile = CandidateProfile.model_validate(profile_row["profile_json"])
+    base_profile = CandidateProfile.model_validate(profile_row["profile_json"])
+    profile, added_keywords = _merge_extra_skills(base_profile, extra_keywords)
+
+    if save_extra_keywords_to_profile and added_keywords and not dry_run:
+        updated_profile_json = {
+            **profile_row["profile_json"],
+            "skills": profile.skills,
+        }
+        try:
+            sb.table("candidate_profiles").update({"profile_json": updated_profile_json}).eq(
+                "user_id", user_id
+            ).execute()
+        except Exception:
+            pass
+
+    target_keywords = extract_jd_keywords(profile, job)
+    for kw in added_keywords:
+        if kw.lower() not in {t.lower() for t in target_keywords}:
+            target_keywords.insert(0, kw)
+
     tailoring_mode = "gemini"
     try:
-        tailored = generate_tailored_content(profile, job, client=gemini_client)
+        tailored = generate_tailored_content(
+            profile,
+            job,
+            custom_instructions=custom_instructions,
+            target_keywords=target_keywords,
+            client=gemini_client,
+        )
     except Exception as exc:
         msg = str(exc)
         is_transient = any(
@@ -510,7 +592,12 @@ def tailor_resume_for_job(
         if not is_transient:
             raise
         tailoring_mode = "heuristic_fallback"
-        tailored = heuristic_tailor_content(profile, job)
+        tailored = heuristic_tailor_content(
+            profile,
+            job,
+            custom_instructions=custom_instructions,
+            priority_keywords=added_keywords or target_keywords,
+        )
 
     merged = merge_profile_and_tailoring(profile, tailored)
     coverage = compute_resume_keyword_coverage(profile, merged, job)
@@ -526,6 +613,8 @@ def tailor_resume_for_job(
     tailored_payload_json = {
         **tailored.model_dump(mode="json"),
         **coverage,
+        "custom_instructions": custom_instructions.strip() if custom_instructions else None,
+        "added_keywords": added_keywords,
     }
 
     if not dry_run:

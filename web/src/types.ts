@@ -130,6 +130,8 @@ export interface TailoredResumeRow {
     matched_keywords?: string[];
     missing_keywords?: string[];
     keyword_match_pct?: number;
+    custom_instructions?: string | null;
+    added_keywords?: string[];
     [key: string]: unknown;
   };
   html_content: string | null;

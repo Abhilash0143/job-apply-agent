@@ -131,3 +131,36 @@ export function jobApplyHref(job: JobRecord): string | null {
   if (/^https?:\/\//i.test(url)) return url;
   return `https://${url}`;
 }
+
+function sanitizeFilenamePart(value: string, fallback: string): string {
+  const cleaned = value
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return cleaned || fallback;
+}
+
+export function buildResumePdfFilename(candidateName: string | null | undefined, company: string): string {
+  const namePart = sanitizeFilenamePart(candidateName || "Candidate", "Candidate");
+  const companyPart = sanitizeFilenamePart(company || "Company", "Company");
+  return `${namePart}_${companyPart}.pdf`;
+}
+
+export async function downloadPdfWithFilename(url: string, filename: string): Promise<void> {
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+  } catch {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+}
+
