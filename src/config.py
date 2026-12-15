@@ -173,7 +173,7 @@ class OutreachDraft(BaseModel):
     body: str
 
 
-def create_gemini_client(api_key: Optional[str] = None, *, attempts: int = 2, timeout_ms: int = 30000) -> Any:
+def create_gemini_client(api_key: Optional[str] = None, *, attempts: int = 1, timeout_ms: int = 20000) -> Any:
     """Create a google-genai Client with bounded HTTP timeout and retry attempts."""
     from google import genai
     from google.genai import types

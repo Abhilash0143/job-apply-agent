@@ -6,6 +6,7 @@ import os
 import traceback
 from typing import Any, Optional
 
+import anyio
 import uvicorn
 from starlette.applications import Starlette
 from starlette.datastructures import UploadFile
@@ -63,12 +64,14 @@ async def store_google_token(request: Request) -> JSONResponse:
         refresh_token = str(body.get("provider_refresh_token") or "").strip()
         if not refresh_token:
             return JSONResponse({"error": "provider_refresh_token is required."}, status_code=400)
-        save_oauth_refresh_token(
-            user_id=user_id,
-            refresh_token=refresh_token,
-            provider="google",
-            provider_email=body.get("provider_email"),
-            scopes=body.get("scopes"),
+        await anyio.to_thread.run_sync(
+            lambda: save_oauth_refresh_token(
+                user_id=user_id,
+                refresh_token=refresh_token,
+                provider="google",
+                provider_email=body.get("provider_email"),
+                scopes=body.get("scopes"),
+            )
         )
         return JSONResponse({"connected": True})
     except PermissionError as exc:
@@ -86,7 +89,9 @@ async def parse_resume_endpoint(request: Request) -> JSONResponse:
             return JSONResponse({"error": "Missing uploaded resume file."}, status_code=400)
         file_bytes = await upload.read()
         filename = upload.filename or "resume.pdf"
-        profile = parse_and_save_profile(user_id=user_id, file_bytes=file_bytes, filename=filename)
+        profile = await anyio.to_thread.run_sync(
+            lambda: parse_and_save_profile(user_id=user_id, file_bytes=file_bytes, filename=filename)
+        )
         return JSONResponse(
             {
                 "profile": profile.model_dump(mode="json"),
@@ -104,7 +109,9 @@ async def ingest_url_endpoint(request: Request) -> JSONResponse:
         user_id = _authenticate_request(request)
         body = await request.json()
         url = str(body.get("url") or "").strip()
-        res = ingest_from_url(url, user_id=user_id, dry_run=False)
+        res = await anyio.to_thread.run_sync(
+            lambda: ingest_from_url(url, user_id=user_id, dry_run=False)
+        )
         return JSONResponse(res.model_dump(mode="json"))
     except PermissionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=401)
@@ -118,7 +125,9 @@ async def ingest_text_endpoint(request: Request) -> JSONResponse:
         body = await request.json()
         raw_text = str(body.get("raw_text") or "")
         saved_url: Optional[str] = body.get("saved_url")
-        res = ingest_from_text(raw_text, saved_url=saved_url, user_id=user_id, dry_run=False)
+        res = await anyio.to_thread.run_sync(
+            lambda: ingest_from_text(raw_text, saved_url=saved_url, user_id=user_id, dry_run=False)
+        )
         return JSONResponse(res.model_dump(mode="json"))
     except PermissionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=401)
@@ -142,7 +151,9 @@ async def ingest_screenshots_endpoint(request: Request) -> JSONResponse:
 
         saved_url_val = form.get("saved_url")
         saved_url = str(saved_url_val) if saved_url_val else None
-        res = ingest_from_screenshots(payload, saved_url=saved_url, user_id=user_id, dry_run=False)
+        res = await anyio.to_thread.run_sync(
+            lambda: ingest_from_screenshots(payload, saved_url=saved_url, user_id=user_id, dry_run=False)
+        )
         return JSONResponse(res.model_dump(mode="json"))
     except PermissionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=401)
@@ -154,7 +165,9 @@ async def tailor_job_endpoint(request: Request) -> JSONResponse:
     try:
         user_id = _authenticate_request(request)
         job_id = request.path_params["job_id"]
-        res = tailor_resume_for_job(user_id=user_id, job_id=job_id, dry_run=False)
+        res = await anyio.to_thread.run_sync(
+            lambda: tailor_resume_for_job(user_id=user_id, job_id=job_id, dry_run=False)
+        )
         return JSONResponse({"storage_path": res["storage_path"], "pdf_url": res["pdf_url"]})
     except PermissionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=401)
