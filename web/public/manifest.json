@@ -1,18 +1,30 @@
 {
-  "name": "Job Apply Agent",
-  "short_name": "JobAgent",
-  "description": "Multi-user job discovery, tailored resumes, and human-in-the-loop application copilot.",
+  "name": "AS Job Portal",
+  "short_name": "AS Jobs",
+  "description": "Global and India job discovery, ATS keyword-matched single-page resume tailoring, and recruiter outreach.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#0f172a",
+  "background_color": "#f8fafc",
+  "theme_color": "#ffffff",
   "icons": [
     {
-      "src": "/icon.svg",
+      "src": "/android-chrome-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/android-chrome-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/as-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ],
   "share_target": {

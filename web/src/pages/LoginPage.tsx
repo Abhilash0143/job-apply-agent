@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ShieldCheck, Sparkles, MailCheck, Lock } from "lucide-react";
+import { FileCheck2, Globe2, MailCheck, Lock } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 
 export function LoginPage() {
@@ -37,57 +37,68 @@ export function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col justify-center px-4 py-10 bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
-      <div className="w-full max-w-md mx-auto bg-slate-900/90 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl">
+    <div className="min-h-screen flex flex-col justify-center px-4 py-12 bg-slate-50">
+      <div className="w-full max-w-md mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
         <div className="flex items-center gap-3 mb-6">
-          <div className="h-11 w-11 rounded-xl bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-400">
-            <Sparkles className="h-6 w-6" />
-          </div>
+          <img
+            src="/as-icon-transparent-512.png"
+            alt="AS Job Portal"
+            className="h-12 w-12 rounded-xl object-contain shrink-0"
+          />
           <div>
-            <h1 className="text-xl font-bold text-white tracking-tight">Job Apply Agent</h1>
-            <p className="text-xs text-slate-400">Multi-user AI application & outreach copilot</p>
+            <h1 className="text-xl font-bold text-slate-900 tracking-tight">AS Job Portal</h1>
+            <p className="text-xs text-slate-500">Global &amp; India Job Search + Resume Studio</p>
           </div>
         </div>
 
-        <p className="text-sm text-slate-300 leading-relaxed mb-6">
-          Sign in with Google to sync your isolated job queue, tailored ATS resumes, and Gmail Draft
-          outreach with strict human-in-the-loop approval gates.
+        <p className="text-sm text-slate-600 leading-relaxed mb-6">
+          Sign in with Google to browse fresh roles matching your experience level, generate
+          keyword-matched single-page PDF resumes, and manage outreach drafts.
         </p>
 
-        <div className="space-y-3 mb-6">
-          <div className="flex items-start gap-3 text-xs text-slate-300 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-            <MailCheck className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+        <div className="space-y-2.5 mb-6">
+          <div className="flex items-start gap-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <Globe2 className="h-4 w-4 text-blue-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold text-slate-100">Gmail Drafts Only by Default:</span>{" "}
-              Requests <code className="text-indigo-300">gmail.compose</code> offline access to save
-              drafts; nothing is sent without your explicit approval.
+              <span className="font-semibold text-slate-900">Worldwide &amp; India Crawling:</span>{" "}
+              Direct company career boards, remote feeds, and fresh openings filtered to your role and
+              experience.
             </div>
           </div>
-          <div className="flex items-start gap-3 text-xs text-slate-300 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-            <ShieldCheck className="h-4 w-4 text-sky-400 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <FileCheck2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold text-slate-100">Pre-Submit Stop Gate:</span>{" "}
-              Playwright pauses before final form submission and on CAPTCHAs/logins.
+              <span className="font-semibold text-slate-900">ATS Keyword-Matched Resumes:</span>{" "}
+              Tailors your verified resume to each job description cleanly on a single page with a
+              keyword coverage report.
             </div>
           </div>
-          <div className="flex items-start gap-3 text-xs text-slate-300 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-            <Lock className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <MailCheck className="h-4 w-4 text-slate-700 shrink-0 mt-0.5" />
             <div>
-              <span className="font-semibold text-slate-100">Per-User Isolation:</span>{" "}
-              Row-Level Security and Fernet-encrypted token storage isolate your data.
+              <span className="font-semibold text-slate-900">Gmail Drafts on Approval:</span>{" "}
+              Requests <code className="text-blue-700 font-mono">gmail.compose</code> to save recruiter
+              drafts; nothing is sent without your click.
+            </div>
+          </div>
+          <div className="flex items-start gap-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-3">
+            <Lock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold text-slate-900">Private Workspace:</span>{" "}
+              Row-level database isolation and encrypted credential storage per account.
             </div>
           </div>
         </div>
 
         {!isSupabaseConfigured && (
-          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+          <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
             Configure <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> in{" "}
             <code>web/.env</code> to enable authentication.
           </div>
         )}
 
         {error && (
-          <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200">
+          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
             {error}
           </div>
         )}
@@ -96,7 +107,7 @@ export function LoginPage() {
           type="button"
           onClick={handleGoogleLogin}
           disabled={loading}
-          className="w-full flex items-center justify-center gap-3 rounded-xl bg-white hover:bg-slate-100 active:bg-slate-200 disabled:opacity-60 text-slate-900 font-semibold text-sm py-3 px-4 transition cursor-pointer shadow-lg"
+          className="w-full flex items-center justify-center gap-3 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-300 disabled:opacity-60 text-slate-800 font-semibold text-sm py-3 px-4 transition cursor-pointer shadow-xs"
         >
           <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -118,6 +129,10 @@ export function LoginPage() {
           </svg>
           {loading ? "Redirecting to Google..." : "Continue with Google"}
         </button>
+
+        <p className="mt-4 text-center text-[11px] text-slate-400">
+          OAuth scope limited to Gmail draft composition &amp; basic profile.
+        </p>
       </div>
     </div>
   );

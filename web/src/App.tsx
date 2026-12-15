@@ -2,14 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { Briefcase, User, Plus, LogOut, MailCheck, RefreshCw } from "lucide-react";
 import { supabase } from "./lib/supabase";
-import { isBackendApiConfigured, launchLocalApply, syncGoogleRefreshToken } from "./lib/api";
+import {
+  isBackendApiConfigured,
+  syncGoogleRefreshToken,
+  triggerDiscoveryViaBackend,
+} from "./lib/api";
 import { popLatestSharedPayload } from "./lib/shareStore";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { JobQueue } from "./components/JobQueue";
 import { JobDetailModal } from "./components/JobDetailModal";
 import { QuickTailorDrawer } from "./components/QuickTailorDrawer";
-import type { JobRecord, JobStatus, SharedPayload } from "./types";
+import type { JobRecord, JobStatus, SharedPayload, TailoredResumeRow } from "./types";
 
 type ActiveTab = "queue" | "profile";
 
@@ -20,8 +24,11 @@ export function App() {
   const [gmailConnected, setGmailConnected] = useState(false);
 
   const [jobs, setJobs] = useState<JobRecord[]>([]);
+  const [tailoredByJobId, setTailoredByJobId] = useState<Record<string, TailoredResumeRow>>({});
   const [loadingJobs, setLoadingJobs] = useState(false);
-  const [selectedJob, setSelectedJob] = useState<JobRecord | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+  const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [selectedJobMobile, setSelectedJobMobile] = useState<JobRecord | null>(null);
 
   const [quickTailorOpen, setQuickTailorOpen] = useState(false);
   const [sharedPayload, setSharedPayload] = useState<SharedPayload | null>(null);
@@ -85,15 +92,28 @@ export function App() {
   const fetchJobs = useCallback(async () => {
     if (!supabase || !session) return;
     setLoadingJobs(true);
-    const { data, error } = await supabase
-      .from("jobs")
-      .select("*")
-      .eq("user_id", session.user.id)
-      .order("posted_at", { ascending: false, nullsFirst: false })
-      .limit(200);
+    const [{ data: jobsData, error: jobsErr }, { data: trData }] = await Promise.all([
+      supabase
+        .from("jobs")
+        .select("*")
+        .eq("user_id", session.user.id)
+        .order("posted_at", { ascending: false, nullsFirst: false })
+        .limit(250),
+      supabase
+        .from("tailored_resumes")
+        .select("*")
+        .eq("user_id", session.user.id),
+    ]);
 
-    if (!error && data) {
-      setJobs(data as JobRecord[]);
+    if (!jobsErr && jobsData) {
+      setJobs(jobsData as JobRecord[]);
+    }
+    if (trData) {
+      const nextMap: Record<string, TailoredResumeRow> = {};
+      for (const row of trData as TailoredResumeRow[]) {
+        nextMap[row.job_id] = row;
+      }
+      setTailoredByJobId(nextMap);
     }
     setLoadingJobs(false);
   }, [session]);
@@ -143,13 +163,38 @@ export function App() {
 
   function handleJobUpdated(updated: JobRecord) {
     setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-    setSelectedJob(updated);
+    setSelectedJobMobile((prev) => (prev?.id === updated.id ? updated : prev));
+  }
+
+  function handleTailoredUpdated(jobId: string, row: TailoredResumeRow) {
+    setTailoredByJobId((prev) => ({ ...prev, [jobId]: row }));
+  }
+
+  async function handleDiscoverLatest() {
+    if (!session) return;
+    if (!isBackendApiConfigured()) {
+      setBannerMessage("Set VITE_API_BASE_URL to trigger live job crawling from the UI.");
+      return;
+    }
+    setDiscovering(true);
+    setBannerMessage(null);
+    try {
+      const res = await triggerDiscoveryViaBackend(session.access_token, { max_evaluations: 20 });
+      await fetchJobs();
+      setBannerMessage(
+        `Crawl complete: ${res.persisted_count} new matching role(s) added to your board.`
+      );
+    } catch (err) {
+      setBannerMessage(err instanceof Error ? err.message : "Failed to crawl latest jobs.");
+    } finally {
+      setDiscovering(false);
+    }
   }
 
   if (!authReady) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-400 text-sm">
-        Initializing session...
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm">
+        Loading workspace...
       </div>
     );
   }
@@ -159,48 +204,51 @@ export function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Navbar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-8 w-8 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">
-              <Briefcase className="h-4 w-4" />
-            </div>
-            <span className="font-bold text-sm sm:text-base text-white truncate">
-              Job Apply Agent
+            <img
+              src="/as-icon-transparent-512.png"
+              alt="AS Job Portal"
+              className="h-9 w-9 rounded-lg object-contain shrink-0"
+            />
+            <span className="font-bold text-sm sm:text-base text-slate-900 truncate">
+              AS Job Portal
             </span>
             {gmailConnected && (
-              <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] text-emerald-300">
+              <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
                 <MailCheck className="h-3 w-3" /> Gmail Linked
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <nav className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setActiveTab("queue")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                 activeTab === "queue"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-300 hover:bg-slate-800"
+                  ? "bg-blue-50 text-blue-700 border border-blue-200"
+                  : "text-slate-600 hover:bg-slate-100"
               }`}
             >
               <Briefcase className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Queue</span>
+              <span>Jobs</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab("profile")}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                 activeTab === "profile"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-300 hover:bg-slate-800"
+                  ? "bg-blue-50 text-blue-700 border border-blue-200"
+                  : "text-slate-600 hover:bg-slate-100"
               }`}
             >
               <User className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Profile</span>
+              <span className="hidden sm:inline">Profile &amp; Resume</span>
+              <span className="sm:hidden">Profile</span>
             </button>
 
             <button
@@ -209,20 +257,21 @@ export function App() {
                 setSharedPayload(null);
                 setQuickTailorOpen(true);
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer shadow-2xs"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Quick Tailor</span>
+              <span>Add Job</span>
             </button>
 
             {activeTab === "queue" && (
               <button
                 type="button"
-                aria-label="Refresh jobs"
+                aria-label="Refresh job list"
                 onClick={() => void fetchJobs()}
-                className="rounded-xl p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="rounded-lg p-1.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 cursor-pointer"
+                title="Refresh list"
               >
-                <RefreshCw className="h-4 w-4" />
+                <RefreshCw className={`h-4 w-4 ${loadingJobs ? "animate-spin" : ""}`} />
               </button>
             )}
 
@@ -230,24 +279,43 @@ export function App() {
               type="button"
               aria-label="Sign out"
               onClick={() => void supabase?.auth.signOut()}
-              className="rounded-xl p-1.5 text-slate-400 hover:text-rose-300 hover:bg-slate-800 cursor-pointer"
+              className="rounded-lg p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+              title="Sign out"
             >
               <LogOut className="h-4 w-4" />
             </button>
-          </div>
+          </nav>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-5 space-y-4">
+        {bannerMessage && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900 flex items-center justify-between gap-2">
+            <span>{bannerMessage}</span>
+            <button
+              type="button"
+              onClick={() => setBannerMessage(null)}
+              className="text-blue-600 hover:text-blue-800 font-semibold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {activeTab === "queue" ? (
           <JobQueue
             jobs={jobs}
+            tailoredByJobId={tailoredByJobId}
             loading={loadingJobs}
+            discovering={discovering}
+            userId={session.user.id}
             accessToken={session.access_token}
-            onSelectJob={(job) => setSelectedJob(job)}
+            onSelectJobMobile={(job) => setSelectedJobMobile(job)}
             onBulkUpdateStatus={handleBulkUpdateStatus}
-            onApplyWithAgent={(job) => launchLocalApply(session.access_token, job.id)}
+            onJobUpdated={handleJobUpdated}
+            onTailoredUpdated={handleTailoredUpdated}
+            onDiscoverLatest={handleDiscoverLatest}
           />
         ) : (
           <ProfilePage
@@ -259,11 +327,13 @@ export function App() {
       </main>
 
       <JobDetailModal
-        job={selectedJob}
+        job={selectedJobMobile}
         userId={session.user.id}
         accessToken={session.access_token}
-        onClose={() => setSelectedJob(null)}
+        initialTailored={selectedJobMobile ? tailoredByJobId[selectedJobMobile.id] : null}
+        onClose={() => setSelectedJobMobile(null)}
         onJobUpdated={handleJobUpdated}
+        onTailoredUpdated={handleTailoredUpdated}
       />
 
       <QuickTailorDrawer
@@ -276,4 +346,3 @@ export function App() {
     </div>
   );
 }
-export default App;

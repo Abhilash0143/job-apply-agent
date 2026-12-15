@@ -142,7 +142,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         setResumeFilename(file.name);
         setBanner({
           type: "ok",
-          text: `Parsed ${file.name} via Gemini without fabricating missing fields. Review & save below.`,
+          text: `Extracted profile details from ${file.name}. Review fields below and click Save Profile.`,
         });
       } else {
         await supabase?.from("candidate_profiles").upsert(
@@ -155,7 +155,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         );
         setBanner({
           type: "warn",
-          text: `Uploaded ${file.name} to Storage. Set VITE_API_BASE_URL to enable live Gemini auto-fill, or edit fields manually below.`,
+          text: `Uploaded ${file.name} to Storage. Configure VITE_API_BASE_URL for automatic parsing, or edit fields below.`,
         });
       }
     } catch (err) {
@@ -194,7 +194,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         { onConflict: "user_id" }
       );
       if (error) throw error;
-      setBanner({ type: "ok", text: "Candidate profile and screening preferences saved." });
+      setBanner({ type: "ok", text: "Candidate profile and preferences saved." });
     } catch (err) {
       setBanner({
         type: "err",
@@ -207,7 +207,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-16 text-slate-400 text-sm gap-2">
+      <div className="flex items-center justify-center py-16 text-slate-500 text-sm gap-2">
         <Loader2 className="h-4 w-4 animate-spin" /> Loading profile...
       </div>
     );
@@ -215,18 +215,18 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-16">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white border border-slate-200 rounded-xl p-5 shadow-2xs">
         <div>
-          <h2 className="text-lg font-bold text-white">Candidate Profile & Screening Defaults</h2>
-          <p className="text-xs text-slate-400">
-            Upload a PDF or DOCX resume to auto-extract verified facts, then edit screening answers.
+          <h2 className="text-lg font-bold text-slate-900">Candidate Profile &amp; Resume Studio</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Upload your base PDF/DOCX resume. Tailored resumes only use verified details saved here.
           </p>
         </div>
         <button
           type="button"
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white transition cursor-pointer"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 px-4 py-2 text-sm font-semibold text-white transition cursor-pointer"
         >
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
           {saving ? "Saving..." : "Save Profile"}
@@ -237,10 +237,10 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         <div
           className={`rounded-xl border px-4 py-3 text-xs flex items-center gap-2 ${
             banner.type === "ok"
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
               : banner.type === "warn"
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-200"
-                : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                ? "border-amber-200 bg-amber-50 text-amber-800"
+                : "border-rose-200 bg-rose-50 text-rose-700"
           }`}
         >
           <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -256,10 +256,10 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         }}
         onDragLeave={() => setDragActive(false)}
         onDrop={handleDrop}
-        className={`block rounded-2xl border-2 border-dashed p-6 text-center transition cursor-pointer ${
+        className={`block rounded-xl border-2 border-dashed p-6 text-center transition cursor-pointer bg-white ${
           dragActive
-            ? "border-indigo-400 bg-indigo-500/10"
-            : "border-slate-700 bg-slate-900/60 hover:border-slate-500"
+            ? "border-blue-500 bg-blue-50/60"
+            : "border-slate-300 hover:border-blue-400"
         }`}
       >
         <input
@@ -273,19 +273,19 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         />
         <div className="flex flex-col items-center gap-2">
           {uploading ? (
-            <Loader2 className="h-8 w-8 text-indigo-400 animate-spin" />
+            <Loader2 className="h-8 w-8 text-blue-600 animate-spin" />
           ) : (
-            <UploadCloud className="h-8 w-8 text-indigo-400" />
+            <UploadCloud className="h-8 w-8 text-blue-600" />
           )}
-          <div className="text-sm font-semibold text-white">
-            {uploading ? "Uploading & parsing resume..." : "Drop your PDF or DOCX resume here"}
+          <div className="text-sm font-semibold text-slate-900">
+            {uploading ? "Uploading & extracting resume..." : "Upload PDF or DOCX Base Resume"}
           </div>
-          <p className="text-xs text-slate-400">
-            Stored under <code>resumes/{userId}/source/</code>. Missing fields stay blank (zero fabrication).
+          <p className="text-xs text-slate-500">
+            Drag &amp; drop or click to select. Stored privately in your account bucket.
           </p>
           {resumeFilename && (
-            <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-200">
-              <FileText className="h-3.5 w-3.5 text-emerald-400" />
+            <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-3 py-1 text-xs font-medium text-slate-700">
+              <FileText className="h-3.5 w-3.5 text-emerald-600" />
               {resumeFilename}
             </div>
           )}
@@ -293,8 +293,8 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
       </label>
 
       {/* Core Identity & Links */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-        <h3 className="text-sm font-semibold text-white">Identity & Contact</h3>
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-2xs">
+        <h3 className="text-sm font-bold text-slate-900">Contact &amp; Job Search Preferences</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {[
             ["Full Name", "full_name", "text"],
@@ -309,7 +309,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
             ["Notice Period", "notice_period", "text"],
           ].map(([label, key, type]) => (
             <label key={key} className="block space-y-1">
-              <span className="text-xs font-medium text-slate-400">{label}</span>
+              <span className="text-xs font-medium text-slate-600">{label}</span>
               <input
                 type={type}
                 value={String((profile as unknown as Record<string, unknown>)[key] ?? "")}
@@ -322,73 +322,73 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                       : e.target.value;
                   setProfile((p) => ({ ...p, [key]: val }));
                 }}
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+                className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
               />
             </label>
           ))}
         </div>
 
         <label className="block space-y-1">
-          <span className="text-xs font-medium text-slate-400">Professional Summary</span>
+          <span className="text-xs font-medium text-slate-600">Professional Summary</span>
           <textarea
             rows={3}
             value={profile.summary || ""}
             onChange={(e) => setProfile((p) => ({ ...p, summary: e.target.value }))}
-            className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+            className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
           />
         </label>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-400">Skills (comma-separated)</span>
+            <span className="text-xs font-medium text-slate-600">Skills (comma-separated)</span>
             <input
               type="text"
               value={profile.skills.join(", ")}
               onChange={(e) => setProfile((p) => ({ ...p, skills: parseCsvList(e.target.value) }))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+              className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-400">Target Roles (comma-separated)</span>
+            <span className="text-xs font-medium text-slate-600">Target Roles (comma-separated)</span>
             <input
               type="text"
               value={profile.target_roles.join(", ")}
               onChange={(e) =>
                 setProfile((p) => ({ ...p, target_roles: parseCsvList(e.target.value) }))
               }
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+              className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </label>
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-400">Preferred Locations</span>
+            <span className="text-xs font-medium text-slate-600">Preferred Locations</span>
             <input
               type="text"
               value={profile.preferred_locations.join(", ")}
               onChange={(e) =>
                 setProfile((p) => ({ ...p, preferred_locations: parseCsvList(e.target.value) }))
               }
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+              className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </label>
         </div>
       </section>
 
       {/* Screening Preferences */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
-        <h3 className="text-sm font-semibold text-white">Screening & Work Authorization Preferences</h3>
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-2xs">
+        <h3 className="text-sm font-bold text-slate-900">Work Authorization &amp; Screening Notes</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="block space-y-1">
-            <span className="text-xs font-medium text-slate-400">Work Authorization</span>
+            <span className="text-xs font-medium text-slate-600">Work Authorization</span>
             <input
               type="text"
               value={profile.work_authorization || ""}
               onChange={(e) => setProfile((p) => ({ ...p, work_authorization: e.target.value }))}
-              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+              className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </label>
           {Object.entries(profile.screening_preferences || {}).map(([key, value]) => (
             <label key={key} className="block space-y-1">
-              <span className="text-xs font-medium text-slate-400 capitalize">
+              <span className="text-xs font-medium text-slate-600 capitalize">
                 {key.replace(/_/g, " ")}
               </span>
               <input
@@ -403,7 +403,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                     },
                   }))
                 }
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-indigo-500"
+                className="w-full rounded-lg bg-white border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
               />
             </label>
           ))}
@@ -411,9 +411,9 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
       </section>
 
       {/* Experience Snapshot Editor */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 space-y-4">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-2xs">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white">Verified Experience</h3>
+          <h3 className="text-sm font-bold text-slate-900">Work Experience</h3>
           <button
             type="button"
             onClick={() =>
@@ -433,7 +433,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                 ],
               }))
             }
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" /> Add Role
           </button>
@@ -444,9 +444,9 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
         ) : (
           <div className="space-y-4">
             {profile.experience.map((exp, idx) => (
-              <div key={idx} className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 space-y-3">
+              <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                 <div className="flex justify-between items-center">
-                  <span className="text-xs font-semibold text-indigo-300">Role #{idx + 1}</span>
+                  <span className="text-xs font-semibold text-blue-700">Role #{idx + 1}</span>
                   <button
                     type="button"
                     onClick={() =>
@@ -455,7 +455,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                         experience: p.experience.filter((_, i) => i !== idx),
                       }))
                     }
-                    className="text-rose-400 hover:text-rose-300 text-xs inline-flex items-center gap-1 cursor-pointer"
+                    className="text-rose-600 hover:text-rose-700 text-xs inline-flex items-center gap-1 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Remove
                   </button>
@@ -472,7 +472,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                         ),
                       }))
                     }
-                    className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                    className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
                   />
                   <input
                     placeholder="Company"
@@ -485,7 +485,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                         ),
                       }))
                     }
-                    className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                    className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
                   />
                   <input
                     placeholder="Start Date"
@@ -498,7 +498,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                         ),
                       }))
                     }
-                    className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                    className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
                   />
                   <input
                     placeholder="End Date"
@@ -511,7 +511,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                         ),
                       }))
                     }
-                    className="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white"
+                    className="rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
                   />
                 </div>
                 <textarea
@@ -534,7 +534,7 @@ export function ProfilePage({ userId, accessToken, userEmail }: ProfilePageProps
                       ),
                     }))
                   }
-                  className="w-full rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-slate-200"
+                  className="w-full rounded-lg bg-white border border-slate-300 px-3 py-1.5 text-xs text-slate-800"
                 />
               </div>
             ))}

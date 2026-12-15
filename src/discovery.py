@@ -531,15 +531,104 @@ def fetch_weworkremotely_jobs(search_term: Optional[str] = None, timeout: int = 
     return results
 
 
+def fetch_arbeitnow_jobs(search_term: Optional[str] = None, timeout: int = 15) -> list[dict[str, Any]]:
+    """Fetch remote & global tech jobs from Arbeitnow's public JSON API."""
+    resp = requests.get("https://www.arbeitnow.com/api/job-board-api", headers=_HTTP_HEADERS, timeout=timeout)
+    resp.raise_for_status()
+    payload = resp.json()
+
+    results: list[dict[str, Any]] = []
+    for item in payload.get("data", []):
+        job_url = item.get("url")
+        loc = item.get("location") or ("Remote" if item.get("remote") else None)
+        if item.get("remote") and loc and "remote" not in loc.lower():
+            loc = f"{loc} (Remote)"
+        entry = {
+            "title": (item.get("title") or "").strip(),
+            "company": (item.get("company_name") or "").strip(),
+            "location": loc,
+            "description": html_to_text(item.get("description")),
+            "canonical_url": job_url,
+            "apply_url": job_url,
+            "source": "arbeitnow",
+            "source_tier": "remote_feed",
+            "is_direct_ats": is_direct_ats_url(job_url),
+            "posted_at": parse_posted_datetime(item.get("created_at")),
+        }
+        if _matches_query(entry, search_term):
+            results.append(entry)
+    return results
+
+
+def fetch_jobicy_jobs(search_term: Optional[str] = None, timeout: int = 15) -> list[dict[str, Any]]:
+    """Fetch worldwide remote engineering jobs from Jobicy's public JSON API."""
+    params: dict[str, Any] = {"count": 50, "industry": "engineering"}
+    if search_term:
+        params["tag"] = search_term
+    resp = requests.get("https://jobicy.com/api/v2/remote-jobs", params=params, headers=_HTTP_HEADERS, timeout=timeout)
+    resp.raise_for_status()
+    payload = resp.json()
+
+    results: list[dict[str, Any]] = []
+    for item in payload.get("jobs", []):
+        job_url = item.get("url")
+        entry = {
+            "title": html_to_text(item.get("jobTitle")).strip(),
+            "company": html_to_text(item.get("companyName")).strip(),
+            "location": item.get("jobGeo") or "Anywhere / Remote",
+            "description": html_to_text(item.get("jobDescription") or item.get("jobExcerpt")),
+            "canonical_url": job_url,
+            "apply_url": job_url,
+            "source": "jobicy",
+            "source_tier": "remote_feed",
+            "is_direct_ats": is_direct_ats_url(job_url),
+            "posted_at": parse_posted_datetime(item.get("pubDate")),
+        }
+        if _matches_query(entry, search_term):
+            results.append(entry)
+    return results
+
+
+def fetch_himalayas_jobs(search_term: Optional[str] = None, timeout: int = 15) -> list[dict[str, Any]]:
+    """Fetch remote jobs from Himalayas' public JSON API."""
+    resp = requests.get("https://himalayas.app/jobs/api", params={"limit": 50}, headers=_HTTP_HEADERS, timeout=timeout)
+    resp.raise_for_status()
+    payload = resp.json()
+
+    results: list[dict[str, Any]] = []
+    for item in payload.get("jobs", []):
+        job_url = item.get("applicationLink") or item.get("guid")
+        restrictions = item.get("locationRestrictions") or []
+        loc = ", ".join(str(r) for r in restrictions if r) if isinstance(restrictions, list) and restrictions else "Worldwide Remote"
+        entry = {
+            "title": (item.get("title") or "").strip(),
+            "company": (item.get("companyName") or "").strip(),
+            "location": loc,
+            "description": html_to_text(item.get("description") or item.get("excerpt")),
+            "canonical_url": job_url,
+            "apply_url": job_url,
+            "source": "himalayas",
+            "source_tier": "remote_feed",
+            "is_direct_ats": is_direct_ats_url(job_url),
+            "posted_at": parse_posted_datetime(item.get("pubDate")),
+        }
+        if _matches_query(entry, search_term):
+            results.append(entry)
+    return results
+
+
 def fetch_remote_feed_jobs(
     search_term: Optional[str] = None,
     feeds: Optional[list[str]] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Fetch remote jobs across Remotive, RemoteOK, and WeWorkRemotely."""
+    """Fetch remote jobs across Remotive, RemoteOK, WeWorkRemotely, Arbeitnow, Jobicy, Himalayas."""
     feed_map = {
         "remotive": fetch_remotive_jobs,
         "remoteok": fetch_remoteok_jobs,
         "weworkremotely": fetch_weworkremotely_jobs,
+        "arbeitnow": fetch_arbeitnow_jobs,
+        "jobicy": fetch_jobicy_jobs,
+        "himalayas": fetch_himalayas_jobs,
     }
     selected = feeds or list(feed_map.keys())
     jobs: list[dict[str, Any]] = []
@@ -588,6 +677,7 @@ _NON_TECH_TITLE_MARKERS = (
     "business development",
     "sales representative",
     "sales director",
+    "sales engineer",
     "head of sales",
     "renewals manager",
     "recruiter",
@@ -597,7 +687,48 @@ _NON_TECH_TITLE_MARKERS = (
     "payroll",
     "accountant",
     "customer success",
+    "customer support",
+    "technical support",
+    "support engineer",
     "security grc",
+    "product lead",
+    "product manager",
+    "project manager",
+    "scrum master",
+    "solutions architect",
+    "field engineer",
+    "deployment strategist",
+    "technical enablement",
+    "avp",
+)
+
+_DEV_TITLE_KEYWORDS = (
+    "software",
+    "developer",
+    "engineer",
+    "frontend",
+    "front-end",
+    "front end",
+    "full stack",
+    "fullstack",
+    "full-stack",
+    "backend",
+    "back-end",
+    "back end",
+    "web ",
+    "react",
+    "vue",
+    "node",
+    "typescript",
+    "javascript",
+    "python",
+    "java ",
+    "sde",
+    "swe",
+    "programmer",
+    "intern",
+    "trainee",
+    "associate",
 )
 
 _SENIOR_TITLE_MARKERS = (
@@ -614,8 +745,9 @@ _SENIOR_TITLE_MARKERS = (
     "tech lead",
     "manager",
     "architect",
-    "iii",
-    "iv",
+    " ii",
+    " iii",
+    " iv",
 )
 
 _ENTRY_FRIENDLY_MARKERS = (
@@ -721,7 +853,7 @@ def matches_profile_role_and_experience(
     job: dict[str, Any],
     profile: CandidateProfile | dict[str, Any] | None,
 ) -> bool:
-    """Filter out non-tech departments and roles exceeding candidate seniority/experience."""
+    """Strictly filter out non-dev roles and postings exceeding candidate seniority/experience."""
     p = _profile_to_dict(profile)
     title = (job.get("title") or "").lower()
     desc = (job.get("description") or "").lower()
@@ -731,10 +863,14 @@ def matches_profile_role_and_experience(
         if bad in title and bad not in profile_blob:
             return False
 
+    if profile_blob and any(tok in profile_blob for tok in ("software", "developer", "engineer", "full-stack", "full stack", "frontend")):
+        if not any(kw in title for kw in _DEV_TITLE_KEYWORDS):
+            return False
+
     years = p.get("years_of_experience")
     if years is not None:
-        max_acceptable_min_years = float(years) + 1.0  # e.g., 2 yrs -> accepts up to 3+ yrs max
-        if float(years) <= 3.0 and any(tok in title for tok in _SENIOR_TITLE_MARKERS):
+        max_acceptable_min_years = float(years) + 0.5  # e.g., 2 yrs -> accepts up to 2+ yrs / 0-2 yrs
+        if float(years) <= 2.5 and any(tok in title for tok in _SENIOR_TITLE_MARKERS):
             return False
 
         for match in _HIGH_EXP_RE.finditer(f"{title} {desc[:2500]}"):
@@ -1077,7 +1213,7 @@ def run_discovery(
         fetch_errors.extend(ats_errors)
 
     if include_jobspy:
-        sites = jobspy_sites or queries_cfg.get("jobspy_sites") or ["indeed", "linkedin", "naukri"]
+        sites = jobspy_sites or queries_cfg.get("jobspy_sites") or ["indeed", "naukri"]
         india_locs = queries_cfg.get("india_locations") or ["Bengaluru, India"]
         for q in search_queries:
             try:

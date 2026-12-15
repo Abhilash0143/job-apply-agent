@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import threading
 import traceback
 from typing import Any, Optional
 
@@ -18,10 +17,10 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from src.db import get_supabase_client, save_oauth_refresh_token
+from src.discovery import run_discovery
 from src.ingest import ingest_from_screenshots, ingest_from_text, ingest_from_url
 from src.profile_parser import parse_and_save_profile
 from src.tailor import tailor_resume_for_job
-from worker import process_queued_job
 
 
 def _allowed_origins() -> list[str]:
@@ -177,68 +176,59 @@ async def tailor_job_endpoint(request: Request) -> JSONResponse:
         res = await anyio.to_thread.run_sync(
             lambda: tailor_resume_for_job(user_id=user_id, job_id=job_id, dry_run=False)
         )
-        return JSONResponse({"storage_path": res["storage_path"], "pdf_url": res["pdf_url"]})
+        return JSONResponse(
+            {
+                "storage_path": res["storage_path"],
+                "pdf_url": res["pdf_url"],
+                "tailoring_mode": res.get("tailoring_mode"),
+                "matched_keywords": res.get("matched_keywords", []),
+                "missing_keywords": res.get("missing_keywords", []),
+                "keyword_match_pct": res.get("keyword_match_pct", 0),
+            }
+        )
     except PermissionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=401)
     except Exception as exc:
         return _error_response(exc)
 
 
-def _run_local_apply_worker(user_id: str, job: dict[str, Any]) -> None:
+async def discover_jobs_endpoint(request: Request) -> JSONResponse:
     try:
-        sb = get_supabase_client(use_service_role=True)
-        tr_res = (
-            sb.table("tailored_resumes")
-            .select("id")
-            .eq("user_id", user_id)
-            .eq("job_id", job["id"])
-            .limit(1)
-            .execute()
-        )
-        if not tr_res.data:
-            tailor_resume_for_job(user_id=user_id, job_id=job["id"], dry_run=False)
-        process_queued_job(
-            job,
-            headless=False,
-            wait_for_auth=True,
-            pause_for_confirmation=False,
-            keep_open_for_user=True,
-            client=sb,
-        )
-    except Exception:
-        traceback.print_exc()
-
-
-async def apply_local_endpoint(request: Request) -> JSONResponse:
-    try:
-        if os.getenv("RENDER") == "true":
-            return JSONResponse(
-                {"error": "Local Chrome launch must run on your local PC (http://127.0.0.1:8000)."},
-                status_code=400,
-            )
         user_id = _authenticate_request(request)
-        job_id = request.path_params["job_id"]
-        sb = get_supabase_client(use_service_role=True)
-        job_res = (
-            sb.table("jobs")
-            .select("*")
-            .eq("id", job_id)
-            .eq("user_id", user_id)
-            .limit(1)
-            .execute()
-        )
-        if not job_res.data:
-            return JSONResponse({"error": "Job not found."}, status_code=404)
-        job = job_res.data[0]
-        sb.table("jobs").update({"status": "QUEUED"}).eq("id", job_id).eq("user_id", user_id).execute()
+        body: dict[str, Any] = {}
+        try:
+            parsed = await request.json()
+            if isinstance(parsed, dict):
+                body = parsed
+        except Exception:
+            body = {}
 
-        thread = threading.Thread(
-            target=_run_local_apply_worker,
-            args=(user_id, job),
-            daemon=True,
+        search_query = str(body.get("search_query") or "").strip() or None
+        raw_max_eval = body.get("max_evaluations", 15)
+        try:
+            max_eval = max(1, min(30, int(raw_max_eval)))
+        except (TypeError, ValueError):
+            max_eval = 15
+
+        res = await anyio.to_thread.run_sync(
+            lambda: run_discovery(
+                user_id=user_id,
+                search_query=search_query,
+                include_ats=True,
+                include_jobspy=False,
+                include_remote_feeds=True,
+                max_gemini_evaluations=max_eval,
+                dry_run=False,
+                allow_heuristic_fallback=True,
+            )
         )
-        thread.start()
-        return JSONResponse({"launched": True, "job_id": job_id, "status": "QUEUED"})
+        return JSONResponse(
+            {
+                "evaluated_count": len(res.get("evaluated_jobs", [])),
+                "persisted_count": res.get("persisted_count", 0),
+                "stats": res.get("stats", {}),
+            }
+        )
     except PermissionError as exc:
         return JSONResponse({"error": str(exc)}, status_code=401)
     except Exception as exc:
@@ -253,8 +243,8 @@ app = Starlette(
         Route("/ingest/url", ingest_url_endpoint, methods=["POST"]),
         Route("/ingest/text", ingest_text_endpoint, methods=["POST"]),
         Route("/ingest/screenshots", ingest_screenshots_endpoint, methods=["POST"]),
+        Route("/jobs/discover", discover_jobs_endpoint, methods=["POST"]),
         Route("/jobs/{job_id}/tailor", tailor_job_endpoint, methods=["POST"]),
-        Route("/jobs/{job_id}/apply-local", apply_local_endpoint, methods=["POST"]),
     ],
     middleware=[
         Middleware(
@@ -262,7 +252,6 @@ app = Starlette(
             allow_origins=_allowed_origins(),
             allow_methods=["GET", "POST", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
-            allow_private_network=True,
         ),
     ],
 )

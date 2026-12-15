@@ -126,7 +126,12 @@ export interface TailoredResumeRow {
   id: string;
   user_id: string;
   job_id: string;
-  tailored_json: Record<string, unknown>;
+  tailored_json: {
+    matched_keywords?: string[];
+    missing_keywords?: string[];
+    keyword_match_pct?: number;
+    [key: string]: unknown;
+  };
   html_content: string | null;
   storage_path: string | null;
   pdf_url: string | null;

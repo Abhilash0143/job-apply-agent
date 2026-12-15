@@ -34,11 +34,13 @@
     "remote_feeds": [
       "remotive",
       "remoteok",
-      "weworkremotely"
+      "weworkremotely",
+      "arbeitnow",
+      "jobicy",
+      "himalayas"
     ]
   },
   "jobspy_sites": [
-    "linkedin",
     "indeed",
     "naukri"
   ],

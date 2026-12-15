@@ -326,6 +326,151 @@ def compile_html_to_pdf(
     return pdf_bytes, metrics
 
 
+_TECH_KEYWORDS_CANONICAL: list[tuple[str, str]] = [
+    ("TypeScript", r"\btypescript\b"),
+    ("JavaScript", r"\bjavascript\b"),
+    ("Python", r"\bpython\b"),
+    ("Java", r"\bjava\b"),
+    ("Go", r"\bgolang\b|\bgo\b"),
+    ("Rust", r"\brust\b"),
+    ("C++", r"\bc\+\+"),
+    ("C#", r"\bc#"),
+    ("SQL", r"\bsql\b"),
+    ("React", r"\breact(?:\.js|js)?\b"),
+    ("Next.js", r"\bnext(?:\.js|js)\b"),
+    ("Vue.js", r"\bvue(?:\.js|js)?\b"),
+    ("Angular", r"\bangular\b"),
+    ("Svelte", r"\bsvelte\b"),
+    ("HTML5", r"\bhtml5?\b"),
+    ("CSS3", r"\bcss3?\b"),
+    ("Tailwind CSS", r"\btailwind(?:\s*css)?\b"),
+    ("Node.js", r"\bnode(?:\.js|js)\b"),
+    ("Express.js", r"\bexpress(?:\.js|js)?\b"),
+    ("FastAPI", r"\bfastapi\b"),
+    ("Django", r"\bdjango\b"),
+    ("Flask", r"\bflask\b"),
+    ("Spring Boot", r"\bspring\s*boot\b"),
+    ("GraphQL", r"\bgraphql\b"),
+    ("REST APIs", r"\brest(?:ful)?\s*apis?\b"),
+    ("PostgreSQL", r"\bpostgres(?:ql)?\b"),
+    ("MySQL", r"\bmysql\b"),
+    ("MongoDB", r"\bmongodb\b"),
+    ("Redis", r"\bredis\b"),
+    ("Supabase", r"\bsupabase\b"),
+    ("Firebase", r"\bfirebase\b"),
+    ("Prisma", r"\bprisma\b"),
+    ("Docker", r"\bdocker\b"),
+    ("Kubernetes", r"\bkubernetes\b|\bk8s\b"),
+    ("AWS", r"\baws\b|\bamazon web services\b"),
+    ("GCP", r"\bgcp\b|\bgoogle cloud\b"),
+    ("Azure", r"\bazure\b"),
+    ("Cloudflare", r"\bcloudflare\b"),
+    ("CI/CD", r"\bci/cd\b|\bgithub actions\b"),
+    ("Git", r"\bgit\b"),
+    ("Linux", r"\blinux\b"),
+    ("Playwright", r"\bplaywright\b"),
+    ("Cypress", r"\bcypress\b"),
+    ("Jest", r"\bjest\b"),
+    ("Pytest", r"\bpytest\b"),
+    ("Microservices", r"\bmicroservices?\b"),
+    ("WebSockets", r"\bwebsockets?\b"),
+    ("LLM / GenAI", r"\bllms?\b|\bgenerative ai\b|\bgenai\b|\bopenai\b|\bgemini\b"),
+    ("RAG", r"\brag\b|\bretrieval[- ]augmented\b"),
+]
+
+
+def _flatten_resume_text(merged: dict[str, Any]) -> str:
+    """Flatten merged resume sections into a searchable lowercase string."""
+    parts: list[str] = [
+        str(merged.get("headline") or ""),
+        str(merged.get("summary") or ""),
+        " ".join(str(s) for s in (merged.get("prioritized_skills") or [])),
+        " ".join(str(s) for s in (merged.get("certifications") or [])),
+    ]
+    for exp in merged.get("experience") or []:
+        if isinstance(exp, dict):
+            parts.append(str(exp.get("role") or ""))
+            parts.append(str(exp.get("company") or ""))
+            parts.extend(str(b) for b in (exp.get("bullets") or []))
+    for proj in merged.get("projects") or []:
+        if isinstance(proj, dict):
+            parts.append(str(proj.get("name") or ""))
+            parts.append(str(proj.get("description") or ""))
+            parts.extend(str(t) for t in (proj.get("tech_stack") or []))
+            parts.extend(str(h) for h in (proj.get("highlights") or []))
+    for edu in merged.get("education") or []:
+        if isinstance(edu, dict):
+            parts.append(str(edu.get("degree") or ""))
+            parts.append(str(edu.get("field") or ""))
+    return " ".join(parts).lower()
+
+
+def compute_resume_keyword_coverage(
+    profile: CandidateProfile,
+    merged: dict[str, Any],
+    job: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute matched/missing JD technical keywords present in the tailored resume."""
+    jd_text = f"{job.get('title') or ''} {job.get('description') or ''}".lower()
+    resume_text = _flatten_resume_text(merged)
+
+    seen_lower: set[str] = set()
+    jd_keywords: list[str] = []
+
+    def _add_kw(label: str) -> None:
+        clean = str(label).strip()
+        if not clean:
+            return
+        key = clean.lower()
+        if key not in seen_lower:
+            seen_lower.add(key)
+            jd_keywords.append(clean)
+
+    # 1. Extract canonical technical keywords actually mentioned in the JD
+    for label, pattern in _TECH_KEYWORDS_CANONICAL:
+        if re.search(pattern, jd_text, flags=re.IGNORECASE):
+            _add_kw(label)
+
+    # 2. Include candidate skills explicitly mentioned in the JD (covers niche frameworks/tools)
+    for skill in profile.skills:
+        s_clean = skill.strip()
+        if not s_clean or len(s_clean) < 2:
+            continue
+        escaped = re.escape(s_clean.lower())
+        if re.search(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", jd_text):
+            _add_kw(s_clean)
+
+    # 3. Fold in stored job matched/missing skills if sparse
+    for kw_list_name in ("matched_skills", "missing_skills"):
+        for kw in job.get(kw_list_name) or []:
+            if isinstance(kw, str) and len(kw.strip()) >= 2:
+                _add_kw(kw)
+
+    matched_keywords: list[str] = []
+    missing_keywords: list[str] = []
+
+    pattern_map = {label.lower(): pat for label, pat in _TECH_KEYWORDS_CANONICAL}
+    for kw in jd_keywords:
+        pat = pattern_map.get(kw.lower())
+        if pat:
+            in_resume = bool(re.search(pat, resume_text, flags=re.IGNORECASE))
+        else:
+            escaped = re.escape(kw.lower())
+            in_resume = bool(re.search(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", resume_text))
+        if in_resume:
+            matched_keywords.append(kw)
+        else:
+            missing_keywords.append(kw)
+
+    total = len(jd_keywords)
+    pct = round((len(matched_keywords) / total) * 100) if total > 0 else 0
+    return {
+        "matched_keywords": matched_keywords[:25],
+        "missing_keywords": missing_keywords[:15],
+        "keyword_match_pct": pct,
+    }
+
+
 def tailor_resume_for_job(
     user_id: str,
     job_id: str,
@@ -368,6 +513,7 @@ def tailor_resume_for_job(
         tailored = heuristic_tailor_content(profile, job)
 
     merged = merge_profile_and_tailoring(profile, tailored)
+    coverage = compute_resume_keyword_coverage(profile, merged, job)
     html_content = render_resume_html(merged, compact=False)
     pdf_bytes, metrics = compile_html_to_pdf(html_content, output_path=output_pdf_path)
     if metrics.get("page_count", 1) > 1:
@@ -377,6 +523,10 @@ def tailor_resume_for_job(
     storage_path: Optional[str] = None
     pdf_url: Optional[str] = None
     db_record: Optional[dict[str, Any]] = None
+    tailored_payload_json = {
+        **tailored.model_dump(mode="json"),
+        **coverage,
+    }
 
     if not dry_run:
         storage_path = upload_user_file(
@@ -406,7 +556,7 @@ def tailor_resume_for_job(
         payload = {
             "user_id": user_id,
             "job_id": job_id,
-            "tailored_json": tailored.model_dump(mode="json"),
+            "tailored_json": tailored_payload_json,
             "html_content": html_content,
             "storage_path": storage_path,
             "pdf_url": pdf_url,
@@ -423,7 +573,7 @@ def tailor_resume_for_job(
             job_id=job_id,
             action="TAILORED",
             status="SUCCESS",
-            details={**metrics, "tailoring_mode": tailoring_mode},
+            details={**metrics, **coverage, "tailoring_mode": tailoring_mode},
             client=sb,
         )
 
@@ -435,6 +585,7 @@ def tailor_resume_for_job(
         "storage_path": storage_path,
         "pdf_url": pdf_url,
         "metrics": metrics,
-        "tailored": tailored.model_dump(mode="json"),
+        **coverage,
+        "tailored": tailored_payload_json,
         "db_record": db_record,
     }

@@ -103,54 +103,37 @@ export async function ingestTier3Screenshots(
   });
 }
 
+export interface TailorResumeResponse {
+  storage_path: string;
+  pdf_url: string | null;
+  tailoring_mode?: string;
+  matched_keywords?: string[];
+  missing_keywords?: string[];
+  keyword_match_pct?: number;
+}
+
 export async function tailorResumeViaBackend(
   accessToken: string,
   jobId: string
-): Promise<{ storage_path: string; pdf_url: string | null }> {
-  return authedFetch<{ storage_path: string; pdf_url: string | null }>(
+): Promise<TailorResumeResponse> {
+  return authedFetch<TailorResumeResponse>(
     `/jobs/${jobId}/tailor`,
     accessToken,
     { method: "POST" }
   );
 }
 
-const LOCAL_AGENT_BASE = (
-  (import.meta.env.VITE_LOCAL_AGENT_URL as string | undefined) || "http://127.0.0.1:8000"
-).replace(/\/$/, "");
-
-export async function launchLocalApply(
+export async function triggerDiscoveryViaBackend(
   accessToken: string,
-  jobId: string
-): Promise<{ launched: boolean; message: string }> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 3500);
-
-  try {
-    const resp = await fetch(`${LOCAL_AGENT_BASE}/jobs/${jobId}/apply-local`, {
+  options?: { search_query?: string; max_evaluations?: number }
+): Promise<{ evaluated_count: number; persisted_count: number; stats: Record<string, unknown> }> {
+  return authedFetch<{ evaluated_count: number; persisted_count: number; stats: Record<string, unknown> }>(
+    "/jobs/discover",
+    accessToken,
+    {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => "");
-      return {
-        launched: false,
-        message: text || `Queued! Local agent returned ${resp.status}; run python worker.py on your PC.`,
-      };
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(options || { max_evaluations: 15 }),
     }
-    return {
-      launched: true,
-      message: "AI Agent launched Chrome on your PC — review the pre-filled form & click Submit.",
-    };
-  } catch {
-    return {
-      launched: false,
-      message:
-        "Job queued! Run `python -m uvicorn src.api:app --host 127.0.0.1 --port 8000` or `python worker.py` on your PC to open Chrome.",
-    };
-  } finally {
-    window.clearTimeout(timer);
-  }
+  );
 }

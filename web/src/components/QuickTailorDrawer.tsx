@@ -85,14 +85,14 @@ export function QuickTailorDrawer({
           setSavedUrl(res.saved_url || urlInput.trim());
           setFallbackNotice(
             res.reason ||
-              "URL was blocked or login-gated. Your URL is preserved—paste the JD text or upload 1-3 screenshots."
+              "URL was blocked or login-gated. Your URL is preserved — paste the job description or upload 1–3 screenshots."
           );
           setActiveTier("tier2_text");
           return;
         }
         setStatusMessage({
           type: "ok",
-          text: `Ingested ${res.parsed_job?.title || "job"} at ${res.parsed_job?.company || "company"}.`,
+          text: `Added ${res.parsed_job?.title || "job"} at ${res.parsed_job?.company || "company"} to your board.`,
         });
         onIngested();
         return;
@@ -105,7 +105,7 @@ export function QuickTailorDrawer({
         const res = await ingestTier2Text(accessToken, rawText.trim(), savedUrl || urlInput.trim() || null);
         setStatusMessage({
           type: "ok",
-          text: `Ingested ${res.parsed_job?.title || "job"} from pasted JD text.`,
+          text: `Added ${res.parsed_job?.title || "job"} from pasted job description.`,
         });
         onIngested();
         return;
@@ -121,13 +121,13 @@ export function QuickTailorDrawer({
       );
       setStatusMessage({
         type: "ok",
-        text: `Ingested ${res.parsed_job?.title || "job"} from ${screenshots.length} screenshot(s).`,
+        text: `Added ${res.parsed_job?.title || "job"} from ${screenshots.length} screenshot(s).`,
       });
       onIngested();
     } catch (err) {
       setStatusMessage({
         type: "err",
-        text: err instanceof Error ? err.message : "Failed to ingest job.",
+        text: err instanceof Error ? err.message : "Failed to import job.",
       });
     } finally {
       setSubmitting(false);
@@ -135,30 +135,29 @@ export function QuickTailorDrawer({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-xs">
-      <div className="w-full max-w-lg bg-slate-950 border-l border-slate-800 h-full flex flex-col">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs">
+      <div className="w-full max-w-lg bg-white border-l border-slate-200 h-full flex flex-col shadow-xl">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
           <div>
-            <h3 className="text-sm font-bold text-white">Quick Tailor &amp; Mobile Ingestion</h3>
-            <p className="text-xs text-slate-400">
-              3-tier cascade: URL scrape &rarr; Pasted JD &rarr; 1–3 Screenshots
+            <h3 className="text-sm font-bold text-slate-900">Import External Job</h3>
+            <p className="text-xs text-slate-500">
+              Import via job URL, pasted description, or 1–3 screenshots to tailor your resume
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="rounded-lg p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Tier Selector */}
         <div className="px-5 pt-4 grid grid-cols-3 gap-2">
           {(
             [
-              ["tier1_url", "1. URL", Link2],
-              ["tier2_text", "2. JD Text", FileText],
+              ["tier1_url", "1. Job URL", Link2],
+              ["tier2_text", "2. Paste JD", FileText],
               ["tier3_vision", "3. Screenshots", ImageIcon],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -166,10 +165,10 @@ export function QuickTailorDrawer({
               key={id}
               type="button"
               onClick={() => setActiveTier(id)}
-              className={`flex items-center justify-center gap-1.5 rounded-xl py-2 px-2 text-xs font-semibold border transition cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-2 px-2 text-xs font-semibold border transition cursor-pointer ${
                 activeTier === id
-                  ? "bg-indigo-600/20 border-indigo-500 text-indigo-200"
-                  : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200"
+                  ? "bg-blue-50 border-blue-600 text-blue-700"
+                  : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -180,24 +179,24 @@ export function QuickTailorDrawer({
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {fallbackNotice && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
               <div>
-                <div className="font-semibold">FALLBACK_REQUIRED</div>
-                <p className="mt-0.5">{fallbackNotice}</p>
+                <div className="font-semibold">URL Fetch Blocked</div>
+                <p className="mt-0.5 text-amber-800">{fallbackNotice}</p>
               </div>
             </div>
           )}
 
           {savedUrl && (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-slate-300 truncate">
-              <span className="text-slate-500">Preserved URL:</span> {savedUrl}
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 truncate">
+              <span className="text-slate-400 font-medium">Job Link:</span> {savedUrl}
             </div>
           )}
 
           {activeTier === "tier1_url" && (
             <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-300">Job Posting URL</span>
+              <span className="text-xs font-semibold text-slate-700">Job Posting URL</span>
               <input
                 type="url"
                 value={urlInput}
@@ -206,10 +205,10 @@ export function QuickTailorDrawer({
                   setSavedUrl(e.target.value || null);
                 }}
                 placeholder="https://boards.greenhouse.io/..."
-                className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+                className="w-full rounded-lg bg-white border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
               />
               <p className="text-[11px] text-slate-500">
-                If blocked (401/403/429), login-gated, or &lt;250 chars, we keep your URL and switch to Tier 2/3.
+                If a board blocks automated requests, your link is saved and you can paste the JD text next.
               </p>
             </label>
           )}
@@ -217,22 +216,22 @@ export function QuickTailorDrawer({
           {activeTier === "tier2_text" && (
             <label className="block space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-300">Pasted Job Description</span>
-                <span className="text-[11px] text-slate-400">{rawText.trim().length} / 100+ chars</span>
+                <span className="text-xs font-semibold text-slate-700">Pasted Job Description</span>
+                <span className="text-[11px] text-slate-500">{rawText.trim().length} / 100+ chars</span>
               </div>
               <textarea
                 rows={10}
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder="Paste the full job description text here (minimum 100 characters)..."
-                className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+                className="w-full rounded-lg bg-white border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
               />
             </label>
           )}
 
           {activeTier === "tier3_vision" && (
             <div className="space-y-3">
-              <label className="block rounded-2xl border-2 border-dashed border-slate-700 bg-slate-900/50 p-5 text-center cursor-pointer hover:border-indigo-500/60">
+              <label className="block rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-6 text-center cursor-pointer hover:border-blue-500 transition">
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
@@ -243,12 +242,12 @@ export function QuickTailorDrawer({
                     setScreenshots(picked);
                   }}
                 />
-                <ImageIcon className="h-7 w-7 text-indigo-400 mx-auto mb-2" />
-                <div className="text-xs font-semibold text-white">
+                <ImageIcon className="h-7 w-7 text-blue-600 mx-auto mb-2" />
+                <div className="text-xs font-semibold text-slate-900">
                   Upload 1–3 job screenshots (PNG, JPEG, WebP)
                 </div>
-                <div className="text-[11px] text-slate-400 mt-1">
-                  Supports Android Share Sheet multipart payloads via Service Worker
+                <div className="text-[11px] text-slate-500 mt-1">
+                  Useful for mobile app job listings or gated career portals
                 </div>
               </label>
 
@@ -257,10 +256,10 @@ export function QuickTailorDrawer({
                   {screenshots.map((file, idx) => (
                     <li
                       key={`${file.name}-${idx}`}
-                      className="flex items-center justify-between rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200"
+                      className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs text-slate-700"
                     >
                       <span className="truncate">{file.name}</span>
-                      <span className="text-slate-400 shrink-0">
+                      <span className="text-slate-500 shrink-0">
                         {Math.round(file.size / 1024)} KB
                       </span>
                     </li>
@@ -274,8 +273,8 @@ export function QuickTailorDrawer({
             <div
               className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center gap-2 ${
                 statusMessage.type === "ok"
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-                  : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-rose-200 bg-rose-50 text-rose-700"
               }`}
             >
               <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -284,11 +283,11 @@ export function QuickTailorDrawer({
           )}
         </div>
 
-        <div className="p-4 border-t border-slate-800 bg-slate-900/60 flex justify-end gap-2">
+        <div className="p-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-semibold text-slate-200 cursor-pointer"
+            className="rounded-lg bg-white border border-slate-300 hover:bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-700 cursor-pointer"
           >
             Close
           </button>
@@ -296,10 +295,10 @@ export function QuickTailorDrawer({
             type="button"
             disabled={submitting}
             onClick={() => void handleSubmit()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {submitting ? "Processing..." : "Extract & Add to Queue"}
+            {submitting ? "Importing..." : "Add Job to Board"}
           </button>
         </div>
       </div>
