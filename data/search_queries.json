@@ -4,25 +4,24 @@
     "hours_old": 360
   },
   "default_roles": [
+    "Full Stack Developer",
+    "Frontend Developer",
     "Software Engineer",
+    "Junior Software Engineer",
+    "Associate Software Engineer",
+    "React Developer",
+    "Node.js Developer",
     "Backend Engineer",
-    "Full Stack Engineer",
-    "Frontend Engineer",
-    "Python Developer",
-    "AI Engineer",
-    "Machine Learning Engineer",
-    "Data Engineer",
-    "DevOps Engineer",
-    "Platform Engineer"
+    "Python Developer"
   ],
   "india_locations": [
     "Bengaluru, India",
+    "India",
     "Hyderabad, India",
     "Pune, India",
     "Mumbai, India",
     "Delhi NCR, India",
-    "Chennai, India",
-    "India"
+    "Chennai, India"
   ],
   "international_remote": {
     "is_remote": true,
@@ -41,8 +40,7 @@
   "jobspy_sites": [
     "linkedin",
     "indeed",
-    "naukri",
-    "google"
+    "naukri"
   ],
   "country_lock_phrases": [
     "us only",

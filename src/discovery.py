@@ -6,6 +6,7 @@ import argparse
 import email.utils
 import json
 import math
+import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import date, datetime, timezone
@@ -30,6 +31,7 @@ from src.db import (
     compute_job_fingerprint,
     expire_stale_shortlisted_jobs,
     get_candidate_profile,
+    get_supabase_client,
     is_direct_ats_url,
     is_within_freshness_window,
     parse_utc_datetime,
@@ -52,7 +54,8 @@ Eligibility rules for a candidate based in India:
 - INELIGIBLE: Role requires existing work authorization in another country (e.g., US/UK/EU/Canada/Australia only, no sponsorship, local residency required, security clearance) or onsite outside India with no relocation. eligible_from_india = false.
 
 Scoring rules:
-- fit_score is 0 to 100 based on overlap between candidate skills/experience and job requirements.
+- fit_score is 0 to 100 based on overlap between candidate skills, role domain, and years of experience.
+- Experience alignment is critical: if candidate has <= 2.5 years of experience, favor fresher, entry-level, 0-2 years, junior, associate, and SDE-1 roles; heavily penalize (fit_score <= 35) roles requiring 4+ years or Senior/Staff/Principal/Lead/Manager/Director seniority.
 - Only list matched_skills that actually appear in the candidate profile.
 - Set recommended_for_shortlist = true only if eligible_from_india is true and fit_score >= 60.
 """
@@ -557,12 +560,253 @@ def fetch_remote_feed_jobs(
 # ============================================================================
 
 
+_INDIA_LOCATION_MARKERS = (
+    "india",
+    "bengaluru",
+    "bangalore",
+    "hyderabad",
+    "pune",
+    "mumbai",
+    "delhi",
+    "ncr",
+    "gurgaon",
+    "gurugram",
+    "noida",
+    "chennai",
+    "kolkata",
+    "kochi",
+)
+
+_REMOTE_LOCATION_MARKERS = ("remote", "anywhere", "worldwide", "global", "apac")
+
+_NON_TECH_TITLE_MARKERS = (
+    "events manager",
+    "communications manager",
+    "public relations",
+    "fraud investigator",
+    "account executive",
+    "business development",
+    "sales representative",
+    "sales director",
+    "head of sales",
+    "renewals manager",
+    "recruiter",
+    "talent acquisition",
+    "counsel",
+    "attorney",
+    "payroll",
+    "accountant",
+    "customer success",
+    "security grc",
+)
+
+_SENIOR_TITLE_MARKERS = (
+    "senior",
+    "sr.",
+    "sr ",
+    "staff ",
+    "principal",
+    "director",
+    "vp ",
+    "vice president",
+    "head of",
+    "lead ",
+    "tech lead",
+    "manager",
+    "architect",
+    "iii",
+    "iv",
+)
+
+_ENTRY_FRIENDLY_MARKERS = (
+    "fresher",
+    "entry level",
+    "entry-level",
+    "junior",
+    "jr.",
+    "associate",
+    "graduate",
+    "trainee",
+    "intern",
+    "sde-1",
+    "sde 1",
+    "0-1",
+    "0-2",
+    "0 - 2",
+    "1-2",
+    "1 - 2",
+    "0 to 2",
+    "1 to 2",
+)
+
+_HIGH_EXP_RE = re.compile(
+    r"(?:minimum|at\s+least|requires?|with)?\s*(\d+)\s*(?:\+|to|-)\s*(\d+)?\s*(?:years|yrs)\b",
+    re.IGNORECASE,
+)
+
+
+def _profile_to_dict(profile: CandidateProfile | dict[str, Any] | None) -> dict[str, Any]:
+    if profile is None:
+        return {}
+    if isinstance(profile, CandidateProfile):
+        return profile.model_dump(mode="json")
+    return dict(profile)
+
+
+def derive_search_queries_for_profile(
+    profile: CandidateProfile | dict[str, Any] | None,
+    queries_cfg: dict[str, Any],
+    *,
+    max_queries: int = 4,
+) -> list[str]:
+    """Derive targeted role search queries from candidate target_roles, headline, and skills."""
+    p = _profile_to_dict(profile)
+    queries: list[str] = []
+
+    for role in p.get("target_roles") or []:
+        cleaned = str(role).strip()
+        if cleaned and cleaned not in queries:
+            queries.append(cleaned)
+
+    headline = str(p.get("headline") or "").strip()
+    if headline:
+        for part in re.split(r"[|/,]+", headline):
+            part_clean = part.strip()
+            if 3 <= len(part_clean) <= 40 and part_clean not in queries:
+                queries.append(part_clean)
+
+    skills_lower = {str(s).lower() for s in (p.get("skills") or [])}
+    years = p.get("years_of_experience")
+    if years is not None and float(years) <= 2.5:
+        for role in (
+            "Junior Software Engineer",
+            "Associate Software Engineer",
+            "Full Stack Developer",
+            "Frontend Developer",
+            "Software Engineer Fresher",
+        ):
+            if role not in queries:
+                queries.append(role)
+
+    if any("react" in s for s in skills_lower) and "React Developer" not in queries:
+        queries.append("React Developer")
+    if any("node" in s for s in skills_lower) and "Node.js Developer" not in queries:
+        queries.append("Node.js Developer")
+
+    for default_role in queries_cfg.get("default_roles") or ["Software Engineer"]:
+        if default_role not in queries:
+            queries.append(default_role)
+
+    return queries[:max_queries]
+
+
+def is_india_or_remote_location(job: dict[str, Any]) -> bool:
+    """Keep India locations, global/remote roles, or remote feeds; drop non-India onsite cities."""
+    if job.get("source_tier") == "remote_feed":
+        return True
+    loc = (job.get("location") or "").lower().strip()
+    if not loc:
+        return True
+    if any(marker in loc for marker in _INDIA_LOCATION_MARKERS):
+        return True
+    if any(marker in loc for marker in _REMOTE_LOCATION_MARKERS):
+        return True
+    desc = (job.get("description") or "").lower()
+    if "relocation" in desc or "visa sponsorship" in desc:
+        return True
+    return False
+
+
+def matches_profile_role_and_experience(
+    job: dict[str, Any],
+    profile: CandidateProfile | dict[str, Any] | None,
+) -> bool:
+    """Filter out non-tech departments and roles exceeding candidate seniority/experience."""
+    p = _profile_to_dict(profile)
+    title = (job.get("title") or "").lower()
+    desc = (job.get("description") or "").lower()
+
+    profile_blob = f"{p.get('headline') or ''} {' '.join(p.get('target_roles') or [])}".lower()
+    for bad in _NON_TECH_TITLE_MARKERS:
+        if bad in title and bad not in profile_blob:
+            return False
+
+    years = p.get("years_of_experience")
+    if years is not None:
+        max_acceptable_min_years = float(years) + 1.0  # e.g., 2 yrs -> accepts up to 3+ yrs max
+        if float(years) <= 3.0 and any(tok in title for tok in _SENIOR_TITLE_MARKERS):
+            return False
+
+        for match in _HIGH_EXP_RE.finditer(f"{title} {desc[:2500]}"):
+            min_req = int(match.group(1))
+            if min_req > max_acceptable_min_years and min_req <= 20:
+                return False
+
+    return True
+
+
+def pre_score_job(
+    job: dict[str, Any],
+    profile: CandidateProfile | dict[str, Any] | None,
+) -> int:
+    """Fast local relevance score (0-100) for ranking candidates prior to Gemini."""
+    p = _profile_to_dict(profile)
+    title = (job.get("title") or "").lower()
+    loc = (job.get("location") or "").lower()
+    desc = (job.get("description") or "").lower()
+    haystack = f"{title} {desc[:3000]}"
+
+    score = 0
+    skills = [str(s).strip().lower() for s in (p.get("skills") or []) if str(s).strip()]
+    matched_skills = 0
+    for skill in skills:
+        core = skill.removesuffix(".js").strip()
+        if skill in haystack or (len(core) >= 3 and core in haystack):
+            matched_skills += 1
+    score += min(45, matched_skills * 7)
+
+    role_keywords = (
+        "software engineer",
+        "full stack",
+        "fullstack",
+        "full-stack",
+        "frontend",
+        "front-end",
+        "front end",
+        "web developer",
+        "backend",
+        "react",
+        "node",
+        "typescript",
+        "javascript",
+        "python",
+        "sde",
+        "developer",
+    )
+    if any(kw in title for kw in role_keywords):
+        score += 25
+
+    years = p.get("years_of_experience")
+    if years is not None and float(years) <= 2.5:
+        if any(tok in f"{title} {desc[:1200]}" for tok in _ENTRY_FRIENDLY_MARKERS):
+            score += 18
+
+    if any(m in loc for m in _INDIA_LOCATION_MARKERS):
+        score += 12
+    elif any(m in loc for m in _REMOTE_LOCATION_MARKERS):
+        score += 8
+
+    return min(100, score)
+
+
 def filter_and_sort_candidates(
     raw_jobs: list[dict[str, Any]],
     country_lock_phrases: list[str],
     *,
     max_age_days: Optional[int] = None,
     search_query_filter: Optional[str] = None,
+    profile: CandidateProfile | dict[str, Any] | None = None,
+    enforce_location_and_role_prefilter: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Enforce 15-day freshness, strip country locks, dedup (ATS priority), and sort newest-first."""
     days = max_age_days if max_age_days is not None else get_settings().max_job_age_days
@@ -573,6 +817,8 @@ def filter_and_sort_candidates(
         "dropped_missing_fields": 0,
         "dropped_stale_or_no_date": 0,
         "dropped_country_lock": 0,
+        "dropped_non_india_onsite": 0,
+        "dropped_role_or_experience_mismatch": 0,
         "dropped_query_mismatch": 0,
         "dropped_duplicates": 0,
         "kept_for_evaluation": 0,
@@ -602,6 +848,14 @@ def filter_and_sort_candidates(
             stats["dropped_country_lock"] += 1
             continue
 
+        if enforce_location_and_role_prefilter:
+            if not is_india_or_remote_location(raw):
+                stats["dropped_non_india_onsite"] += 1
+                continue
+            if not matches_profile_role_and_experience(raw, profile):
+                stats["dropped_role_or_experience_mismatch"] += 1
+                continue
+
         canon_url = canonicalize_url(raw.get("canonical_url") or raw.get("apply_url"))
         apply_url = canonicalize_url(raw.get("apply_url")) or canon_url
         fp = compute_job_fingerprint(company=company, title=title, location=raw.get("location"))
@@ -615,6 +869,7 @@ def filter_and_sort_candidates(
             "job_fingerprint": fp,
             "posted_at": posted_dt.isoformat(),
             "_posted_dt": posted_dt,
+            "_pre_score": pre_score_job(raw, profile) if profile else 0,
             "is_direct_ats": bool(raw.get("is_direct_ats") or is_direct_ats_url(canon_url)),
         }
 
@@ -632,9 +887,14 @@ def filter_and_sort_candidates(
         if canon_url:
             url_to_fp[canon_url] = fp
 
-    kept = sorted(dedup_by_fp.values(), key=lambda j: j["_posted_dt"], reverse=True)
+    kept = sorted(
+        dedup_by_fp.values(),
+        key=lambda j: (j["_pre_score"], j["_posted_dt"]),
+        reverse=True,
+    )
     for item in kept:
         item.pop("_posted_dt", None)
+        item.pop("_pre_score", None)
     stats["kept_for_evaluation"] = len(kept)
     return kept, stats
 
@@ -774,7 +1034,7 @@ def run_discovery(
     include_jobspy: bool = True,
     include_remote_feeds: bool = True,
     jobspy_sites: Optional[list[str]] = None,
-    max_gemini_evaluations: Optional[int] = 15,
+    max_gemini_evaluations: Optional[int] = 35,
     shortlist_threshold: Optional[int] = None,
     allow_heuristic_fallback: bool = True,
     dry_run: bool = False,
@@ -796,7 +1056,12 @@ def run_discovery(
             target_roles=["Software Engineer", "Backend Engineer"],
         )
 
-    effective_query = search_query or (queries_cfg.get("default_roles") or ["Software Engineer"])[0]
+    search_queries = (
+        [search_query]
+        if search_query
+        else derive_search_queries_for_profile(profile, queries_cfg, max_queries=4)
+    )
+    effective_query = search_queries[0]
     lock_phrases = queries_cfg.get("country_lock_phrases") or []
     raw_jobs: list[dict[str, Any]] = []
     fetch_errors: list[dict[str, str]] = []
@@ -812,39 +1077,41 @@ def run_discovery(
         fetch_errors.extend(ats_errors)
 
     if include_jobspy:
-        sites = jobspy_sites or queries_cfg.get("jobspy_sites") or ["indeed", "linkedin"]
+        sites = jobspy_sites or queries_cfg.get("jobspy_sites") or ["indeed", "linkedin", "naukri"]
         india_locs = queries_cfg.get("india_locations") or ["Bengaluru, India"]
-        try:
-            raw_jobs.extend(
-                fetch_jobspy_jobs(
-                    effective_query,
-                    location=india_locs[0],
-                    is_remote=False,
-                    sites=sites,
-                    results_wanted=10,
-                    hours_old=settings.max_job_age_hours,
+        for q in search_queries:
+            try:
+                raw_jobs.extend(
+                    fetch_jobspy_jobs(
+                        q,
+                        location=india_locs[0],
+                        is_remote=False,
+                        sites=sites,
+                        results_wanted=20,
+                        hours_old=settings.max_job_age_hours,
+                    )
                 )
-            )
-        except Exception as exc:
-            fetch_errors.append({"source": f"jobspy_india:{india_locs[0]}", "error": str(exc)})
+            except Exception as exc:
+                fetch_errors.append({"source": f"jobspy_india:{q}", "error": str(exc)})
 
-        try:
-            raw_jobs.extend(
-                fetch_jobspy_jobs(
-                    effective_query,
-                    location="Remote",
-                    is_remote=True,
-                    sites=sites,
-                    results_wanted=10,
-                    hours_old=settings.max_job_age_hours,
+        for q in search_queries[:2]:
+            try:
+                raw_jobs.extend(
+                    fetch_jobspy_jobs(
+                        q,
+                        location="Remote",
+                        is_remote=True,
+                        sites=sites,
+                        results_wanted=15,
+                        hours_old=settings.max_job_age_hours,
+                    )
                 )
-            )
-        except Exception as exc:
-            fetch_errors.append({"source": "jobspy_remote", "error": str(exc)})
+            except Exception as exc:
+                fetch_errors.append({"source": f"jobspy_remote:{q}", "error": str(exc)})
 
     if include_remote_feeds:
         feeds = (queries_cfg.get("international_remote") or {}).get("remote_feeds")
-        remote_jobs, remote_errors = fetch_remote_feed_jobs(search_term=effective_query, feeds=feeds)
+        remote_jobs, remote_errors = fetch_remote_feed_jobs(search_term=search_query, feeds=feeds)
         raw_jobs.extend(remote_jobs)
         fetch_errors.extend(remote_errors)
 
@@ -853,7 +1120,27 @@ def run_discovery(
         lock_phrases,
         max_age_days=settings.max_job_age_days,
         search_query_filter=search_query,
+        profile=profile,
+        enforce_location_and_role_prefilter=True,
     )
+
+    if user_id and not dry_run:
+        try:
+            sb = get_supabase_client(use_service_role=True)
+            existing_rows = (
+                sb.table("jobs")
+                .select("job_fingerprint")
+                .eq("user_id", user_id)
+                .execute()
+                .data
+                or []
+            )
+            existing_fps = {r["job_fingerprint"] for r in existing_rows if r.get("job_fingerprint")}
+            before_count = len(candidates)
+            candidates = [c for c in candidates if c.get("job_fingerprint") not in existing_fps]
+            stats["skipped_already_in_db"] = before_count - len(candidates)
+        except Exception:
+            pass
 
     to_evaluate = candidates[:max_gemini_evaluations] if max_gemini_evaluations else candidates
     limiter = GeminiRateLimiter()

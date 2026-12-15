@@ -61,7 +61,7 @@ jobs:
           TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
         run: |
           STAGE="${{ inputs.stage || 'discover-tailor-draft' }}"
-          ARGS="--stage ${STAGE}"
+          ARGS="--stage ${STAGE} --max-eval 35 --limit 10"
           if [ -n "${{ inputs.user_id }}" ]; then
             ARGS="${ARGS} --user-id ${{ inputs.user_id }}"
           fi
