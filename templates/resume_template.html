@@ -4,10 +4,11 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{ profile.full_name or "Candidate Resume" }} - Resume</title>
+  {% set d = density or ("compact" if compact else "normal") %}
   <style>
     @page {
       size: A4;
-      margin: {{ "9mm 11mm" if compact else "11mm 13mm" }};
+      margin: {{ "9mm 11mm" if d == "compact" else "10.5mm 13mm" }};
     }
 
     * {
@@ -21,10 +22,15 @@
       background: #ffffff;
       color: #111827;
       font-family: "Calibri", "Segoe UI", Arial, Helvetica, sans-serif;
-      font-size: {{ "9.2pt" if compact else "9.9pt" }};
-      line-height: {{ "1.28" if compact else "1.38" }};
+      font-size: {{ "9.2pt" if d == "compact" else ("10.05pt" if d == "relaxed" else "9.9pt") }};
+      line-height: {{ "1.28" if d == "compact" else ("1.41" if d == "relaxed" else "1.39") }};
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
+    }
+
+    a {
+      color: #1d4ed8;
+      text-decoration: none;
     }
 
     .resume-page {
@@ -35,12 +41,12 @@
 
     .header {
       border-bottom: 1.5px solid #1f2937;
-      padding-bottom: {{ "5px" if compact else "8px" }};
-      margin-bottom: {{ "7px" if compact else "10px" }};
+      padding-bottom: {{ "5px" if d == "compact" else ("8px" if d == "relaxed" else "7px") }};
+      margin-bottom: {{ "7px" if d == "compact" else ("10px" if d == "relaxed" else "9px") }};
     }
 
     .header h1 {
-      font-size: {{ "17pt" if compact else "19pt" }};
+      font-size: {{ "17pt" if d == "compact" else ("19pt" if d == "relaxed" else "18.5pt") }};
       font-weight: 700;
       letter-spacing: -0.01em;
       color: #0f172a;
@@ -48,7 +54,7 @@
     }
 
     .headline {
-      font-size: {{ "9.5pt" if compact else "10.3pt" }};
+      font-size: {{ "9.5pt" if d == "compact" else ("10.3pt" if d == "relaxed" else "10.1pt") }};
       font-weight: 600;
       color: #374151;
       margin-top: 2px;
@@ -56,23 +62,18 @@
 
     .contact-line {
       margin-top: 4px;
-      font-size: {{ "8.5pt" if compact else "9pt" }};
+      font-size: {{ "8.5pt" if d == "compact" else ("9pt" if d == "relaxed" else "8.9pt") }};
       color: #374151;
       word-break: break-word;
     }
 
-    .contact-line a {
-      color: #1d4ed8;
-      text-decoration: none;
-    }
-
     .contact-sep {
-      margin: 0 5px;
+      margin: 0 6px;
       color: #9ca3af;
     }
 
     section {
-      margin-bottom: {{ "7px" if compact else "11px" }};
+      margin-bottom: {{ "7px" if d == "compact" else ("11.5px" if d == "relaxed" else "10px") }};
     }
 
     section:last-child {
@@ -80,29 +81,43 @@
     }
 
     .section-title {
-      font-size: {{ "9.5pt" if compact else "10.2pt" }};
+      font-size: {{ "9.4pt" if d == "compact" else ("10.2pt" if d == "relaxed" else "10pt") }};
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
       color: #0f172a;
-      border-bottom: 1px solid #d1d5db;
+      border-bottom: 1px solid #cbd5e1;
       padding-bottom: 2px;
-      margin-bottom: {{ "4px" if compact else "6px" }};
+      margin-bottom: {{ "4px" if d == "compact" else ("6px" if d == "relaxed" else "5px") }};
     }
 
     .summary-text {
       color: #1f2937;
-      font-size: {{ "9pt" if compact else "9.7pt" }};
+      font-size: {{ "9pt" if d == "compact" else ("9.8pt" if d == "relaxed" else "9.6pt") }};
     }
 
-    .skills-text {
+    .skills-list {
+      display: block;
+    }
+
+    .skill-row {
+      font-size: {{ "8.9pt" if d == "compact" else ("9.6pt" if d == "relaxed" else "9.4pt") }};
+      line-height: {{ "1.28" if d == "compact" else ("1.4" if d == "relaxed" else "1.38") }};
       color: #1f2937;
-      font-size: {{ "8.9pt" if compact else "9.5pt" }};
-      line-height: {{ "1.3" if compact else "1.42" }};
+      margin-bottom: {{ "2px" if d == "compact" else ("3.5px" if d == "relaxed" else "3px") }};
+    }
+
+    .skill-row:last-child {
+      margin-bottom: 0;
+    }
+
+    .skill-cat {
+      font-weight: 700;
+      color: #0f172a;
     }
 
     .entry {
-      margin-bottom: {{ "5px" if compact else "8px" }};
+      margin-bottom: {{ "5px" if d == "compact" else ("8.5px" if d == "relaxed" else "7.5px") }};
       break-inside: avoid;
       page-break-inside: avoid;
     }
@@ -115,13 +130,13 @@
       display: flex;
       justify-content: space-between;
       align-items: baseline;
-      gap: 8px;
+      gap: 10px;
     }
 
     .entry-primary {
       font-weight: 700;
-      font-size: {{ "9.3pt" if compact else "9.9pt" }};
-      color: #111827;
+      font-size: {{ "9.3pt" if d == "compact" else ("10pt" if d == "relaxed" else "9.8pt") }};
+      color: #0f172a;
     }
 
     .entry-secondary {
@@ -130,25 +145,25 @@
     }
 
     .entry-meta {
-      font-size: {{ "8.5pt" if compact else "9pt" }};
+      font-size: {{ "8.5pt" if d == "compact" else ("9pt" if d == "relaxed" else "8.9pt") }};
       color: #4b5563;
       white-space: nowrap;
       text-align: right;
     }
 
     .entry-subline {
-      font-size: {{ "8.5pt" if compact else "9pt" }};
+      font-size: {{ "8.5pt" if d == "compact" else ("9pt" if d == "relaxed" else "8.9pt") }};
       color: #4b5563;
       margin-top: 1px;
     }
 
     ul.bullets {
-      margin-top: {{ "2px" if compact else "4px" }};
-      padding-left: 15px;
+      margin-top: {{ "2px" if d == "compact" else ("4px" if d == "relaxed" else "3.5px") }};
+      padding-left: 16px;
     }
 
     ul.bullets li {
-      margin-bottom: {{ "1.5px" if compact else "3px" }};
+      margin-bottom: {{ "1.5px" if d == "compact" else ("3px" if d == "relaxed" else "2.5px") }};
       color: #1f2937;
     }
 
@@ -183,10 +198,19 @@
     </section>
     {% endif %}
 
-    {% if skills %}
+    {% if skill_groups %}
     <section>
       <h2 class="section-title">Technical Skills</h2>
-      <p class="skills-text">{{ skills | join(" · ") }}</p>
+      <div class="skills-list">
+        {% for grp in skill_groups %}
+        <p class="skill-row"><span class="skill-cat">{{ grp.category }}:</span> {{ grp["items"] | join(", ") }}</p>
+        {% endfor %}
+      </div>
+    </section>
+    {% elif skills %}
+    <section>
+      <h2 class="section-title">Technical Skills</h2>
+      <p class="skill-row">{{ skills | join(", ") }}</p>
     </section>
     {% endif %}
 
@@ -223,7 +247,7 @@
 
     {% if projects %}
     <section>
-      <h2 class="section-title">Projects</h2>
+      <h2 class="section-title">Selected Projects</h2>
       {% for proj in projects %}
       <article class="entry">
         <div class="entry-header">
@@ -232,7 +256,7 @@
             {% if proj.tech_stack %}<span class="entry-secondary"> ({{ proj.tech_stack | join(", ") }})</span>{% endif %}
           </div>
           {% if proj.url %}
-          <div class="entry-meta"><a href="{{ proj.url }}">{{ proj.url }}</a></div>
+          <div class="entry-meta"><a href="{{ proj.url }}">View Project</a></div>
           {% endif %}
         </div>
         {% if proj.description and not proj.highlights %}
@@ -279,14 +303,14 @@
     {% if profile.certifications %}
     <section>
       <h2 class="section-title">Certifications</h2>
-      <p class="skills-text">{{ profile.certifications | join(" · ") }}</p>
+      <p class="skill-row">{{ profile.certifications | join(" · ") }}</p>
     </section>
     {% endif %}
 
     {% if profile.languages %}
     <section>
       <h2 class="section-title">Languages</h2>
-      <p class="skills-text">{{ profile.languages | join(" · ") }}</p>
+      <p class="skill-row">{{ profile.languages | join(" · ") }}</p>
     </section>
     {% endif %}
   </main>

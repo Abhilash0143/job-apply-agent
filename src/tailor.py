@@ -209,9 +209,124 @@ def heuristic_tailor_content(
     )
 
 
+_SKILL_CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
+    (
+        "Frontend",
+        (
+            "react", "react.js", "reactjs", "next", "next.js", "nextjs", "vue", "vue.js",
+            "nuxt", "nuxt.js", "angular", "svelte", "tailwind", "tailwind css", "html",
+            "html5", "css", "css3", "vite", "webpack", "redux", "pwa", "responsive",
+            "bootstrap", "sass", "ui", "ux", "seo",
+        ),
+    ),
+    (
+        "Languages",
+        (
+            "typescript", "javascript", "python", "java", "go", "golang", "rust",
+            "c++", "c#", "c", "sql", "php", "ruby", "kotlin", "swift",
+        ),
+    ),
+    (
+        "Backend & APIs",
+        (
+            "node", "node.js", "nodejs", "express", "express.js", "fastapi", "django",
+            "flask", "spring", "spring boot", "graphql", "rest", "rest api", "rest apis",
+            "restful", "jwt", "auth", "oauth", "microservices", "websockets", "grpc",
+        ),
+    ),
+    (
+        "Databases & Cloud",
+        (
+            "postgres", "postgresql", "mysql", "mongodb", "redis", "sqlite", "supabase",
+            "firebase", "prisma", "dynamodb", "aws", "gcp", "google cloud", "azure",
+            "cloudflare", "docker", "kubernetes", "k8s", "linux", "nginx", "vercel",
+            "render", "terraform", "database",
+        ),
+    ),
+]
+
+
+def organize_skills_by_category(skills: list[str]) -> list[dict[str, Any]]:
+    """Group candidate skills into readable ATS-friendly categories while keeping priority order."""
+    buckets: dict[str, list[str]] = {
+        "Languages": [],
+        "Frontend": [],
+        "Backend & APIs": [],
+        "Databases & Cloud": [],
+        "Tools & Engineering": [],
+    }
+    seen_lower: set[str] = set()
+
+    for raw in skills:
+        clean = str(raw).strip()
+        if not clean:
+            continue
+        low = clean.lower()
+        if low in seen_lower:
+            continue
+        seen_lower.add(low)
+
+        matched_cat: Optional[str] = None
+        for cat_name, keywords in _SKILL_CATEGORY_RULES:
+            if any(
+                low == kw or (len(kw) >= 3 and re.search(rf"\b{re.escape(kw)}\b", low))
+                for kw in keywords
+            ):
+                matched_cat = cat_name
+                break
+        if matched_cat is None:
+            matched_cat = "Tools & Engineering"
+        buckets[matched_cat].append(clean)
+
+    return [
+        {"category": cat, "items": buckets[cat]}
+        for cat in ("Languages", "Frontend", "Backend & APIs", "Databases & Cloud", "Tools & Engineering")
+        if buckets[cat]
+    ]
+
+
+def select_top_projects(
+    projects: list[dict[str, Any]],
+    job: Optional[dict[str, Any]] = None,
+    *,
+    custom_instructions: Optional[str] = None,
+    max_projects: int = 3,
+) -> list[dict[str, Any]]:
+    """Select the top `max_projects` projects most aligned with the job description."""
+    if len(projects) <= max_projects or not job:
+        return projects[:max_projects]
+
+    jd_blob = (
+        f"{job.get('title') or ''} {job.get('description') or ''} {custom_instructions or ''}"
+    ).lower()
+    jd_tokens = {tok for tok in re.findall(r"[a-z0-9.+#]+", jd_blob) if len(tok) >= 2}
+
+    def _project_score(idx_proj: tuple[int, dict[str, Any]]) -> tuple[int, int, int]:
+        idx, proj = idx_proj
+        text = " ".join(
+            [
+                str(proj.get("name") or ""),
+                str(proj.get("description") or ""),
+                " ".join(str(t) for t in (proj.get("tech_stack") or [])),
+                " ".join(str(h) for h in (proj.get("highlights") or [])),
+            ]
+        ).lower()
+        p_tokens = set(re.findall(r"[a-z0-9.+#]+", text))
+        overlap = len(p_tokens & jd_tokens)
+        richness = len(proj.get("highlights") or [])
+        return (overlap, richness, -idx)
+
+    ranked = sorted(enumerate(projects), key=_project_score, reverse=True)
+    return [proj for _, proj in ranked[:max_projects]]
+
+
 def merge_profile_and_tailoring(
     profile: CandidateProfile | dict[str, Any],
     tailored: Optional[TailoredResumeContent | dict[str, Any]] = None,
+    *,
+    job: Optional[dict[str, Any]] = None,
+    custom_instructions: Optional[str] = None,
+    max_projects: int = 3,
 ) -> dict[str, Any]:
     """Merge verified structural fields from profile_json with tailored text safely."""
     profile_obj = (
@@ -245,6 +360,8 @@ def merge_profile_and_tailoring(
     else:
         skills = list(profile_obj.skills)
 
+    skill_groups = organize_skills_by_category(skills)
+
     exp_bullet_map: dict[tuple[str, str], list[str]] = {}
     if tailored_obj:
         for item in tailored_obj.tailored_experience:
@@ -275,6 +392,13 @@ def merge_profile_and_tailoring(
         proj_dict["url"] = normalize_external_url(proj_dict.get("url"))
         merged_projects.append(proj_dict)
 
+    selected_projects = select_top_projects(
+        merged_projects,
+        job=job,
+        custom_instructions=custom_instructions,
+        max_projects=max_projects,
+    )
+
     profile_dict = profile_obj.model_dump(mode="json")
     profile_dict["linkedin_url"] = normalize_external_url(profile_dict.get("linkedin_url"))
     profile_dict["github_url"] = normalize_external_url(profile_dict.get("github_url"))
@@ -284,8 +408,9 @@ def merge_profile_and_tailoring(
         "profile": profile_dict,
         "summary": (tailored_obj.tailored_summary if tailored_obj else None) or profile_obj.summary,
         "skills": skills,
+        "skill_groups": skill_groups,
         "experience": merged_experience,
-        "projects": merged_projects,
+        "projects": selected_projects,
         "education": [edu.model_dump(mode="json") for edu in profile_obj.education],
     }
 
@@ -296,14 +421,20 @@ def render_resume_html(
     template_dir: Optional[Path] = None,
     template_name: str = "resume_template.html",
     compact: bool = False,
+    density: Optional[str] = None,
 ) -> str:
     """Render the single-column ATS resume template using Jinja2."""
+    resolved_density = density or ("compact" if compact else "normal")
     env = Environment(
         loader=FileSystemLoader(str(template_dir or TEMPLATES_DIR)),
         autoescape=select_autoescape(["html", "xml"]),
     )
     template = env.get_template(template_name)
-    return template.render(**merged_context, compact=compact)
+    return template.render(
+        **merged_context,
+        compact=(resolved_density == "compact"),
+        density=resolved_density,
+    )
 
 
 def count_pdf_pages(pdf_bytes: bytes) -> int:
@@ -479,6 +610,9 @@ def extract_jd_keywords(profile: CandidateProfile, job: dict[str, Any]) -> list[
         s_clean = skill.strip()
         if not s_clean or len(s_clean) < 2:
             continue
+        # Skip if already covered by a canonical rule (e.g. React.js vs React)
+        if any(re.search(pat, s_clean, flags=re.IGNORECASE) for _, pat in _TECH_KEYWORDS_CANONICAL):
+            continue
         escaped = re.escape(s_clean.lower())
         if re.search(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", jd_text):
             _add_kw(s_clean)
@@ -486,7 +620,10 @@ def extract_jd_keywords(profile: CandidateProfile, job: dict[str, Any]) -> list[
     for kw_list_name in ("matched_skills", "missing_skills"):
         for kw in job.get(kw_list_name) or []:
             if isinstance(kw, str) and len(kw.strip()) >= 2:
-                _add_kw(kw)
+                clean_kw = kw.strip()
+                if any(re.search(pat, clean_kw, flags=re.IGNORECASE) for _, pat in _TECH_KEYWORDS_CANONICAL):
+                    continue
+                _add_kw(clean_kw)
 
     return jd_keywords
 
@@ -599,13 +736,28 @@ def tailor_resume_for_job(
             priority_keywords=added_keywords or target_keywords,
         )
 
-    merged = merge_profile_and_tailoring(profile, tailored)
+    merged = merge_profile_and_tailoring(
+        profile,
+        tailored,
+        job=job,
+        custom_instructions=custom_instructions,
+        max_projects=3,
+    )
     coverage = compute_resume_keyword_coverage(profile, merged, job)
-    html_content = render_resume_html(merged, compact=False)
+    html_content = render_resume_html(merged, density="normal")
     pdf_bytes, metrics = compile_html_to_pdf(html_content, output_path=output_pdf_path)
     if metrics.get("page_count", 1) > 1:
-        html_content = render_resume_html(merged, compact=True)
+        html_content = render_resume_html(merged, density="compact")
         pdf_bytes, metrics = compile_html_to_pdf(html_content, output_path=output_pdf_path)
+    elif metrics.get("contentHeightPx", 999) < 985:
+        relaxed_html = render_resume_html(merged, density="relaxed")
+        relaxed_bytes, relaxed_metrics = compile_html_to_pdf(
+            relaxed_html, output_path=output_pdf_path
+        )
+        if relaxed_metrics.get("page_count", 1) == 1:
+            html_content = relaxed_html
+            pdf_bytes = relaxed_bytes
+            metrics = relaxed_metrics
 
     storage_path: Optional[str] = None
     pdf_url: Optional[str] = None
