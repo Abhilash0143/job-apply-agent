@@ -173,6 +173,20 @@ class OutreachDraft(BaseModel):
     body: str
 
 
+def normalize_external_url(url: Optional[str]) -> Optional[str]:
+    """Ensure domain-only links (e.g., linkedin.com/in/..., abhiview.in) have an https:// scheme."""
+    if not url:
+        return None
+    cleaned = url.strip()
+    if not cleaned:
+        return None
+    if cleaned.startswith(("http://", "https://", "mailto:")):
+        return cleaned
+    if "@" in cleaned and "/" not in cleaned:
+        return f"mailto:{cleaned}"
+    return f"https://{cleaned.lstrip('/')}"
+
+
 def create_gemini_client(api_key: Optional[str] = None, *, attempts: int = 1, timeout_ms: int = 20000) -> Any:
     """Create a google-genai Client with bounded HTTP timeout and retry attempts."""
     from google import genai

@@ -21,6 +21,7 @@ from src.config import (
     create_gemini_client,
     generate_content_with_retry,
     get_settings,
+    normalize_external_url,
 )
 from src.db import (
     get_candidate_profile,
@@ -226,10 +227,16 @@ def merge_profile_and_tailoring(
         key = proj.name.strip().lower()
         if key in proj_bullet_map:
             proj_dict["highlights"] = proj_bullet_map[key]
+        proj_dict["url"] = normalize_external_url(proj_dict.get("url"))
         merged_projects.append(proj_dict)
 
+    profile_dict = profile_obj.model_dump(mode="json")
+    profile_dict["linkedin_url"] = normalize_external_url(profile_dict.get("linkedin_url"))
+    profile_dict["github_url"] = normalize_external_url(profile_dict.get("github_url"))
+    profile_dict["portfolio_url"] = normalize_external_url(profile_dict.get("portfolio_url"))
+
     return {
-        "profile": profile_obj.model_dump(mode="json"),
+        "profile": profile_dict,
         "summary": (tailored_obj.tailored_summary if tailored_obj else None) or profile_obj.summary,
         "skills": skills,
         "experience": merged_experience,

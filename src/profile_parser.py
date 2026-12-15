@@ -15,6 +15,7 @@ from src.config import (
     create_gemini_client,
     generate_content_with_retry,
     get_settings,
+    normalize_external_url,
 )
 from src.db import upload_user_file, upsert_candidate_profile
 
@@ -113,13 +114,22 @@ def parse_resume_bytes(
     )
 
     if getattr(response, "parsed", None) is not None:
-        if isinstance(response.parsed, CandidateProfile):
-            return response.parsed
-        return CandidateProfile.model_validate(response.parsed)
-
-    if not response.text:
+        profile = (
+            response.parsed
+            if isinstance(response.parsed, CandidateProfile)
+            else CandidateProfile.model_validate(response.parsed)
+        )
+    elif response.text:
+        profile = CandidateProfile.model_validate_json(response.text)
+    else:
         raise RuntimeError("Gemini returned an empty response while parsing the resume.")
-    return CandidateProfile.model_validate_json(response.text)
+
+    profile.linkedin_url = normalize_external_url(profile.linkedin_url)
+    profile.github_url = normalize_external_url(profile.github_url)
+    profile.portfolio_url = normalize_external_url(profile.portfolio_url)
+    for proj in profile.projects:
+        proj.url = normalize_external_url(proj.url)
+    return profile
 
 
 def parse_resume_file(
