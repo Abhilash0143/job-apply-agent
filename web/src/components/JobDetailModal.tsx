@@ -329,7 +329,12 @@ export function JobDetailModal({
                 </div>
               </div>
 
-              <div className="flex-1 bg-slate-950 flex items-center justify-center">
+              <div className="flex-1 bg-slate-950 flex flex-col items-center justify-center">
+                {notice && (
+                  <div className="w-full px-4 py-2.5 bg-indigo-500/15 border-b border-indigo-500/30 text-xs text-indigo-100">
+                    {notice}
+                  </div>
+                )}
                 {loadingPdf ? (
                   <div className="flex items-center gap-2 text-xs text-slate-400">
                     <Loader2 className="h-4 w-4 animate-spin" /> Loading PDF preview...
