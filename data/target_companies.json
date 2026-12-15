@@ -1,0 +1,64 @@
+{
+  "greenhouse": [
+    "razorpay",
+    "browserstack",
+    "groww",
+    "phonepe",
+    "chargebee",
+    "postman",
+    "gitlab",
+    "stripe",
+    "figma",
+    "airbnb",
+    "databricks",
+    "coinbase",
+    "rubrik",
+    "harness",
+    "observeai"
+  ],
+  "lever": [
+    "meesho",
+    "cred",
+    "atlassian",
+    "plaid",
+    "palantir",
+    "netlify",
+    "wealthsimple",
+    "grafana",
+    "zscaler",
+    "attentive"
+  ],
+  "ashby": [
+    "linear",
+    "vercel",
+    "notion",
+    "openai",
+    "anthropic",
+    "perplexity",
+    "replit",
+    "ramp",
+    "supabase",
+    "posthog",
+    "coder",
+    "langchain"
+  ],
+  "workable": [
+    "hasura",
+    "appsmith",
+    "headout",
+    "khatabook",
+    "smallcase",
+    "clevertap",
+    "fynd",
+    "leadsquared"
+  ],
+  "smartrecruiters": [
+    "visa",
+    "bosch",
+    "westerndigital",
+    "servicenow",
+    "publicissapient",
+    "sutherlandglobal",
+    "equinix"
+  ]
+}

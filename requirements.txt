@@ -1,0 +1,15 @@
+google-genai
+playwright
+python-jobspy
+python-docx
+jinja2
+pydantic
+python-dotenv
+requests
+supabase
+google-api-python-client
+google-auth
+cryptography
+starlette
+uvicorn
+python-multipart

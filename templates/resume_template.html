@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ profile.full_name or "Candidate Resume" }} - Resume</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 10mm 12mm;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      background: #ffffff;
+      color: #111827;
+      font-family: "Calibri", "Segoe UI", Arial, Helvetica, sans-serif;
+      font-size: 9.5pt;
+      line-height: 1.32;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .resume-page {
+      width: 100%;
+      max-width: 186mm;
+      margin: 0 auto;
+    }
+
+    .header {
+      border-bottom: 1.5px solid #1f2937;
+      padding-bottom: 6px;
+      margin-bottom: 8px;
+    }
+
+    .header h1 {
+      font-size: 18pt;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #0f172a;
+      line-height: 1.15;
+    }
+
+    .headline {
+      font-size: 10pt;
+      font-weight: 600;
+      color: #374151;
+      margin-top: 2px;
+    }
+
+    .contact-line {
+      margin-top: 4px;
+      font-size: 8.8pt;
+      color: #374151;
+      word-break: break-word;
+    }
+
+    .contact-line a {
+      color: #1d4ed8;
+      text-decoration: none;
+    }
+
+    .contact-sep {
+      margin: 0 5px;
+      color: #9ca3af;
+    }
+
+    section {
+      margin-bottom: 8px;
+    }
+
+    section:last-child {
+      margin-bottom: 0;
+    }
+
+    .section-title {
+      font-size: 10pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #0f172a;
+      border-bottom: 1px solid #d1d5db;
+      padding-bottom: 2px;
+      margin-bottom: 5px;
+    }
+
+    .summary-text {
+      color: #1f2937;
+      font-size: 9.3pt;
+    }
+
+    .skills-text {
+      color: #1f2937;
+      font-size: 9.2pt;
+    }
+
+    .entry {
+      margin-bottom: 6px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .entry:last-child {
+      margin-bottom: 0;
+    }
+
+    .entry-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .entry-primary {
+      font-weight: 700;
+      font-size: 9.6pt;
+      color: #111827;
+    }
+
+    .entry-secondary {
+      font-weight: 600;
+      color: #374151;
+    }
+
+    .entry-meta {
+      font-size: 8.8pt;
+      color: #4b5563;
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    .entry-subline {
+      font-size: 8.8pt;
+      color: #4b5563;
+      margin-top: 1px;
+    }
+
+    ul.bullets {
+      margin-top: 3px;
+      padding-left: 15px;
+    }
+
+    ul.bullets li {
+      margin-bottom: 2px;
+      color: #1f2937;
+    }
+
+    ul.bullets li:last-child {
+      margin-bottom: 0;
+    }
+  </style>
+</head>
+<body>
+  <main class="resume-page">
+    <header class="header">
+      <h1>{{ profile.full_name or "" }}</h1>
+      {% if profile.headline %}
+      <div class="headline">{{ profile.headline }}</div>
+      {% endif %}
+      <div class="contact-line">
+        {% set contacts = [] %}
+        {% if profile.location %}{% set _ = contacts.append(profile.location) %}{% endif %}
+        {% if profile.email %}{% set _ = contacts.append('<a href="mailto:' ~ profile.email ~ '">' ~ profile.email ~ '</a>') %}{% endif %}
+        {% if profile.phone %}{% set _ = contacts.append(profile.phone) %}{% endif %}
+        {% if profile.linkedin_url %}{% set _ = contacts.append('<a href="' ~ profile.linkedin_url ~ '">LinkedIn</a>') %}{% endif %}
+        {% if profile.github_url %}{% set _ = contacts.append('<a href="' ~ profile.github_url ~ '">GitHub</a>') %}{% endif %}
+        {% if profile.portfolio_url %}{% set _ = contacts.append('<a href="' ~ profile.portfolio_url ~ '">Portfolio</a>') %}{% endif %}
+        {{ contacts | join('<span class="contact-sep">|</span>') | safe }}
+      </div>
+    </header>
+
+    {% if summary %}
+    <section>
+      <h2 class="section-title">Summary</h2>
+      <p class="summary-text">{{ summary }}</p>
+    </section>
+    {% endif %}
+
+    {% if skills %}
+    <section>
+      <h2 class="section-title">Technical Skills</h2>
+      <p class="skills-text">{{ skills | join(" · ") }}</p>
+    </section>
+    {% endif %}
+
+    {% if experience %}
+    <section>
+      <h2 class="section-title">Experience</h2>
+      {% for exp in experience %}
+      <article class="entry">
+        <div class="entry-header">
+          <div>
+            <span class="entry-primary">{{ exp.title }}</span>
+            {% if exp.company %}<span class="entry-secondary"> — {{ exp.company }}</span>{% endif %}
+          </div>
+          <div class="entry-meta">
+            {% if exp.start_date or exp.end_date %}
+              {{ exp.start_date or "" }}{% if exp.start_date and (exp.end_date or exp.is_current) %} – {% endif %}{{ exp.end_date or ("Present" if exp.is_current else "") }}
+            {% endif %}
+          </div>
+        </div>
+        {% if exp.location %}
+        <div class="entry-subline">{{ exp.location }}</div>
+        {% endif %}
+        {% if exp.highlights %}
+        <ul class="bullets">
+          {% for bullet in exp.highlights %}
+          <li>{{ bullet }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if projects %}
+    <section>
+      <h2 class="section-title">Projects</h2>
+      {% for proj in projects %}
+      <article class="entry">
+        <div class="entry-header">
+          <div>
+            <span class="entry-primary">{{ proj.name }}</span>
+            {% if proj.tech_stack %}<span class="entry-secondary"> ({{ proj.tech_stack | join(", ") }})</span>{% endif %}
+          </div>
+          {% if proj.url %}
+          <div class="entry-meta"><a href="{{ proj.url }}">{{ proj.url }}</a></div>
+          {% endif %}
+        </div>
+        {% if proj.description and not proj.highlights %}
+        <div class="entry-subline">{{ proj.description }}</div>
+        {% endif %}
+        {% if proj.highlights %}
+        <ul class="bullets">
+          {% for bullet in proj.highlights %}
+          <li>{{ bullet }}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if education %}
+    <section>
+      <h2 class="section-title">Education</h2>
+      {% for edu in education %}
+      <article class="entry">
+        <div class="entry-header">
+          <div>
+            <span class="entry-primary">{{ edu.institution }}</span>
+            {% if edu.degree or edu.field_of_study %}
+              <span class="entry-secondary">
+                — {{ edu.degree or "" }}{% if edu.degree and edu.field_of_study %}, {% endif %}{{ edu.field_of_study or "" }}
+              </span>
+            {% endif %}
+          </div>
+          <div class="entry-meta">
+            {% if edu.start_date or edu.end_date %}
+              {{ edu.start_date or "" }}{% if edu.start_date and edu.end_date %} – {% endif %}{{ edu.end_date or "" }}
+            {% endif %}
+            {% if edu.gpa %}{% if edu.start_date or edu.end_date %} · {% endif %}GPA: {{ edu.gpa }}{% endif %}
+          </div>
+        </div>
+      </article>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if profile.certifications %}
+    <section>
+      <h2 class="section-title">Certifications</h2>
+      <p class="skills-text">{{ profile.certifications | join(" · ") }}</p>
+    </section>
+    {% endif %}
+  </main>
+</body>
+</html>

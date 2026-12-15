@@ -1,0 +1,68 @@
+{
+  "freshness": {
+    "max_job_age_days": 15,
+    "hours_old": 360
+  },
+  "default_roles": [
+    "Software Engineer",
+    "Backend Engineer",
+    "Full Stack Engineer",
+    "Frontend Engineer",
+    "Python Developer",
+    "AI Engineer",
+    "Machine Learning Engineer",
+    "Data Engineer",
+    "DevOps Engineer",
+    "Platform Engineer"
+  ],
+  "india_locations": [
+    "Bengaluru, India",
+    "Hyderabad, India",
+    "Pune, India",
+    "Mumbai, India",
+    "Delhi NCR, India",
+    "Chennai, India",
+    "India"
+  ],
+  "international_remote": {
+    "is_remote": true,
+    "locations": [
+      "Remote",
+      "Worldwide",
+      "APAC Remote",
+      "India Remote"
+    ],
+    "remote_feeds": [
+      "remotive",
+      "remoteok",
+      "weworkremotely"
+    ]
+  },
+  "jobspy_sites": [
+    "linkedin",
+    "indeed",
+    "naukri",
+    "google"
+  ],
+  "country_lock_phrases": [
+    "us only",
+    "u.s. only",
+    "united states only",
+    "usa only",
+    "uk only",
+    "u.k. only",
+    "united kingdom only",
+    "eu only",
+    "eu residents only",
+    "europe only",
+    "canada only",
+    "australia only",
+    "us citizen or green card",
+    "u.s. citizen",
+    "green card holder",
+    "security clearance required",
+    "must be authorized to work in the us without sponsorship",
+    "must be authorized to work in the united states without sponsorship",
+    "no visa sponsorship"
+  ]
+}
