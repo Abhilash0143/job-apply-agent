@@ -48,7 +48,10 @@ def _authenticate_request(request: Request) -> str:
 def _error_response(exc: Exception) -> JSONResponse:
     traceback.print_exc()
     msg = str(exc)
-    is_upstream_busy = any(tok in msg for tok in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED"))
+    is_upstream_busy = any(
+        tok in msg
+        for tok in ("503", "504", "429", "UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED", "timed out")
+    )
     status = 503 if is_upstream_busy else 400
     return JSONResponse({"error": msg}, status_code=status)
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import re
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
@@ -114,6 +115,7 @@ def _parse_with_gemini(
             response_mime_type="application/json",
             response_schema=ParsedJobIngestion,
         ),
+        max_total_seconds=25.0,
     )
     if getattr(response, "parsed", None) is not None:
         if isinstance(response.parsed, ParsedJobIngestion):
@@ -122,6 +124,114 @@ def _parse_with_gemini(
     if not response.text:
         raise RuntimeError("Gemini returned an empty response during job ingestion.")
     return ParsedJobIngestion.model_validate_json(response.text)
+
+
+def _classify_location_tag(location: Optional[str], description: Optional[str]) -> tuple[bool, str]:
+    blob = f"{location or ''} {description or ''}".lower()
+    india_cities = ("india", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "delhi", "ncr", "chennai", "noida", "gurugram", "gurgaon")
+    locked = ("us only", "u.s. only", "united states only", "uk only", "eu residents only", "us citizen or green card")
+    if any(p in blob for p in locked):
+        return False, "INELIGIBLE"
+    if any(c in (location or "").lower() for c in india_cities):
+        return True, ("INDIA_REMOTE" if "remote" in (location or "").lower() else "INDIA_ONSITE_HYBRID")
+    if any(r in (location or "").lower() for r in ("remote", "worldwide", "anywhere", "global")):
+        return True, "GLOBAL_REMOTE_CONTRACT"
+    if any(c in blob for c in india_cities):
+        return True, "INDIA_ONSITE_HYBRID"
+    return False, "INELIGIBLE"
+
+
+def _extract_jsonld_job_posting(html: str, saved_url: str) -> Optional[ParsedJobIngestion]:
+    """Fast zero-LLM extraction from Schema.org JobPosting JSON-LD if embedded in page HTML."""
+    soup = BeautifulSoup(html, "html.parser")
+    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
+        raw = (script.string or script.get_text() or "").strip()
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+
+        candidates = data if isinstance(data, list) else (data.get("@graph", [data]) if isinstance(data, dict) else [])
+        for obj in candidates:
+            if not isinstance(obj, dict):
+                continue
+            obj_type = str(obj.get("@type") or "").lower()
+            if "jobposting" not in obj_type:
+                continue
+
+            title = (obj.get("title") or "").strip()
+            org = obj.get("hiringOrganization")
+            company = (org.get("name") if isinstance(org, dict) else str(org or "")).strip()
+            desc_raw = obj.get("description") or ""
+            desc = _extract_clean_html_text(desc_raw) if "<" in desc_raw else " ".join(str(desc_raw).split())
+
+            loc_str: Optional[str] = None
+            job_loc = obj.get("jobLocation")
+            if isinstance(job_loc, list) and job_loc:
+                job_loc = job_loc[0]
+            if isinstance(job_loc, dict):
+                addr = job_loc.get("address") or {}
+                if isinstance(addr, dict):
+                    parts = [p for p in (addr.get("addressLocality"), addr.get("addressRegion"), addr.get("addressCountry")) if p]
+                    loc_str = ", ".join(str(p) for p in parts) or None
+            if str(obj.get("jobLocationType") or "").upper() == "TELECOMMUTE":
+                loc_str = f"{loc_str} (Remote)" if loc_str else "Remote"
+
+            if title and company and len(desc) >= 60:
+                eligible, tag = _classify_location_tag(loc_str, desc)
+                return ParsedJobIngestion(
+                    title=title,
+                    company=company,
+                    location=loc_str,
+                    description=desc,
+                    apply_url=saved_url,
+                    posted_at_text=obj.get("datePosted"),
+                    eligible_from_india=eligible,
+                    work_model_tag=tag,  # type: ignore[arg-type]
+                )
+    return None
+
+
+def _heuristic_parse_text(raw_text: str, saved_url: Optional[str] = None) -> ParsedJobIngestion:
+    """Fallback parser when Gemini hits transient 503/504 during Tier 2 pasted JD ingestion."""
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    first_line = lines[0] if lines else ""
+    hiring_match = re.search(
+        r"^([A-Z][A-Za-z0-9 &.\-]{1,40}?)\s+is\s+(?:hiring|looking\s+for)\s+(?:an?\s+)?([^.\n,]{3,80})",
+        first_line,
+    )
+    if hiring_match:
+        company = hiring_match.group(1).strip()
+        title = re.split(r"\s+in\s+(?:Bengaluru|Bangalore|Hyderabad|Pune|Mumbai|Delhi|Chennai|India|Remote)\b", hiring_match.group(2), flags=re.I)[0].strip()
+    else:
+        title = first_line[:90].rstrip(" .:-") or "Software Developer"
+        company = "Unknown Company"
+        if len(lines) >= 2 and len(lines[1]) <= 60:
+            company = lines[1]
+        elif saved_url:
+            host = urlparse(saved_url).netloc.lower().replace("www.", "")
+            slug = host.split(".")[0] if host else ""
+            if slug and slug not in {"linkedin", "indeed", "naukri", "apna", "wellfound", "glassdoor"}:
+                company = slug.title()
+
+    loc_match = re.search(
+        r"\b(Bengaluru|Bangalore|Hyderabad|Pune|Mumbai|Delhi(?:\s+NCR)?|Chennai|Noida|Gurugram|India|Remote)\b",
+        raw_text,
+        re.IGNORECASE,
+    )
+    location = loc_match.group(0) if loc_match else None
+    eligible, tag = _classify_location_tag(location, raw_text)
+    return ParsedJobIngestion(
+        title=title,
+        company=company,
+        location=location,
+        description=raw_text[:12000],
+        apply_url=canonicalize_url(saved_url) or saved_url,
+        eligible_from_india=eligible,
+        work_model_tag=tag,  # type: ignore[arg-type]
+    )
 
 
 def _persist_ingested_job(
@@ -224,15 +334,38 @@ def ingest_from_url(
             next_tiers=["tier2_text", "tier3_vision"],
         )
 
-    parsed_job = _parse_with_gemini(
-        [
-            f"Source URL: {saved_url}\n\n"
-            f"Extracted Webpage Text:\n{extracted_text[:12000]}\n\n"
-            "Extract the structured job details into JSON."
-        ],
-        client=client,
-        model=model or get_settings().gemini_lite_model,
-    )
+    parsed_job = _extract_jsonld_job_posting(resp.text, saved_url)
+    if parsed_job is None:
+        try:
+            parsed_job = _parse_with_gemini(
+                [
+                    f"Source URL: {saved_url}\n\n"
+                    f"Extracted Webpage Text:\n{extracted_text[:10000]}\n\n"
+                    "Extract the structured job details into JSON."
+                ],
+                client=client,
+                model=model or get_settings().gemini_lite_model,
+            )
+        except Exception as exc:
+            return IngestionResult(
+                status="FALLBACK_REQUIRED",
+                tier="tier1_url",
+                saved_url=saved_url,
+                reason=f"Could not extract structured job from URL automatically ({exc}). Paste JD text or upload screenshots.",
+                extracted_char_count=len(extracted_text),
+                next_tiers=["tier2_text", "tier3_vision"],
+            )
+
+    if not parsed_job.title or not parsed_job.company:
+        return IngestionResult(
+            status="FALLBACK_REQUIRED",
+            tier="tier1_url",
+            saved_url=saved_url,
+            reason="Page did not expose a complete job title and company. Paste JD text or upload screenshots.",
+            extracted_char_count=len(extracted_text),
+            next_tiers=["tier2_text", "tier3_vision"],
+        )
+
     if not parsed_job.apply_url:
         parsed_job.apply_url = saved_url
 
@@ -272,14 +405,24 @@ def ingest_from_text(
         )
 
     url_hint = f"Saved URL: {saved_url}\n\n" if saved_url else ""
-    parsed_job = _parse_with_gemini(
-        [
-            f"{url_hint}Pasted Job Description Text:\n{cleaned[:15000]}\n\n"
-            "Extract the structured job details into JSON."
-        ],
-        client=client,
-        model=model or get_settings().gemini_lite_model,
-    )
+    try:
+        parsed_job = _parse_with_gemini(
+            [
+                f"{url_hint}Pasted Job Description Text:\n{cleaned[:15000]}\n\n"
+                "Extract the structured job details into JSON."
+            ],
+            client=client,
+            model=model or get_settings().gemini_lite_model,
+        )
+    except Exception as exc:
+        msg = str(exc)
+        is_transient = any(
+            code in msg
+            for code in ("503", "504", "429", "UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED", "timed out")
+        )
+        if not is_transient:
+            raise
+        parsed_job = _heuristic_parse_text(cleaned, saved_url=saved_url)
     if not parsed_job.apply_url and saved_url:
         parsed_job.apply_url = canonicalize_url(saved_url) or saved_url
 
