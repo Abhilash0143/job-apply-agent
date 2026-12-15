@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
 import tempfile
@@ -12,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+import requests
 from playwright.sync_api import Page, sync_playwright
 
 from src.config import CandidateProfile, get_settings
@@ -26,6 +28,7 @@ from src.session_manager import (
     create_authenticated_context,
     detect_auth_or_captcha,
     detect_portal_from_url,
+    load_user_storage_state,
     persist_context_storage_state,
     wait_for_manual_authentication,
 )
@@ -266,6 +269,53 @@ def _download_user_resume_pdf(
     return out_path
 
 
+def _open_browser_context(
+    pw: Any,
+    user_id: str,
+    portal: str,
+    *,
+    headless: bool,
+    client: Any,
+) -> tuple[Any, Any, bool]:
+    """Attach to user's open Chrome (CDP :9222) or launch real Chrome persistent profile."""
+    if headless:
+        browser = pw.chromium.launch(headless=True)
+        context = create_authenticated_context(browser, user_id, portal, client=client)
+        return browser, context, True
+
+    cdp_url = os.getenv("CHROME_CDP_URL", "http://127.0.0.1:9222").rstrip("/")
+    try:
+        probe = requests.get(f"{cdp_url}/json/version", timeout=0.5)
+        if probe.ok:
+            browser = pw.chromium.connect_over_cdp(cdp_url)
+            context = browser.contexts[0] if browser.contexts else browser.new_context()
+            return browser, context, False
+    except Exception:
+        pass
+
+    profile_dir = Path.home() / ".job-apply-agent" / "chrome-profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    launch_kwargs: dict[str, Any] = {
+        "user_data_dir": str(profile_dir),
+        "headless": False,
+        "ignore_default_args": ["--enable-automation"],
+        "args": ["--disable-blink-features=AutomationControlled", "--start-maximized"],
+        "no_viewport": True,
+    }
+    try:
+        context = pw.chromium.launch_persistent_context(channel="chrome", **launch_kwargs)
+    except Exception:
+        context = pw.chromium.launch_persistent_context(**launch_kwargs)
+
+    saved_state = load_user_storage_state(user_id, portal, client=client)
+    if saved_state and isinstance(saved_state.get("cookies"), list):
+        try:
+            context.add_cookies(saved_state["cookies"])
+        except Exception:
+            pass
+    return None, context, True
+
+
 def process_queued_job(
     job: dict[str, Any],
     *,
@@ -314,9 +364,10 @@ def process_queued_job(
         resume_pdf_path = None if dry_run else _download_user_resume_pdf(user_id, job_id, Path(tmpdir), client=sb)
 
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=headless)
+            browser, context, close_on_exit = _open_browser_context(
+                pw, user_id, portal, headless=headless, client=sb
+            )
             try:
-                context = create_authenticated_context(browser, user_id, portal, client=sb)
                 page = context.new_page()
                 page.goto(target_url, wait_until="domcontentloaded", timeout=30000)
                 human_delay(*delay_range)
@@ -382,11 +433,11 @@ def process_queued_job(
                         f"in the open browser and press Enter when finished..."
                     )
                 elif keep_open_for_user and not headless:
-                    # Keep the headed browser open up to 20 minutes until the user closes it.
+                    # Keep the tab open up to 20 minutes until the user closes it.
                     deadline = time.monotonic() + 1200
                     while time.monotonic() < deadline:
                         try:
-                            if not any(not p.is_closed() for p in context.pages):
+                            if page.is_closed():
                                 break
                             time.sleep(1.0)
                         except Exception:
@@ -400,7 +451,16 @@ def process_queued_job(
                     **fill_report,
                 }
             finally:
-                browser.close()
+                if close_on_exit:
+                    try:
+                        context.close()
+                    except Exception:
+                        pass
+                    if browser is not None:
+                        try:
+                            browser.close()
+                        except Exception:
+                            pass
 
 
 def run_worker_cycle(
