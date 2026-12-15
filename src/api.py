@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 import traceback
 from typing import Any, Optional
 
@@ -20,11 +21,16 @@ from src.db import get_supabase_client, save_oauth_refresh_token
 from src.ingest import ingest_from_screenshots, ingest_from_text, ingest_from_url
 from src.profile_parser import parse_and_save_profile
 from src.tailor import tailor_resume_for_job
+from worker import process_queued_job
 
 
 def _allowed_origins() -> list[str]:
     extra = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
-    defaults = ["http://127.0.0.1:5173", "http://localhost:5173"]
+    defaults = [
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "https://job-apply.abhiview.in",
+    ]
     return list(dict.fromkeys(defaults + extra))
 
 
@@ -178,6 +184,67 @@ async def tailor_job_endpoint(request: Request) -> JSONResponse:
         return _error_response(exc)
 
 
+def _run_local_apply_worker(user_id: str, job: dict[str, Any]) -> None:
+    try:
+        sb = get_supabase_client(use_service_role=True)
+        tr_res = (
+            sb.table("tailored_resumes")
+            .select("id")
+            .eq("user_id", user_id)
+            .eq("job_id", job["id"])
+            .limit(1)
+            .execute()
+        )
+        if not tr_res.data:
+            tailor_resume_for_job(user_id=user_id, job_id=job["id"], dry_run=False)
+        process_queued_job(
+            job,
+            headless=False,
+            wait_for_auth=True,
+            pause_for_confirmation=False,
+            keep_open_for_user=True,
+            client=sb,
+        )
+    except Exception:
+        traceback.print_exc()
+
+
+async def apply_local_endpoint(request: Request) -> JSONResponse:
+    try:
+        if os.getenv("RENDER") == "true":
+            return JSONResponse(
+                {"error": "Local Chrome launch must run on your local PC (http://127.0.0.1:8000)."},
+                status_code=400,
+            )
+        user_id = _authenticate_request(request)
+        job_id = request.path_params["job_id"]
+        sb = get_supabase_client(use_service_role=True)
+        job_res = (
+            sb.table("jobs")
+            .select("*")
+            .eq("id", job_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        if not job_res.data:
+            return JSONResponse({"error": "Job not found."}, status_code=404)
+        job = job_res.data[0]
+        sb.table("jobs").update({"status": "QUEUED"}).eq("id", job_id).eq("user_id", user_id).execute()
+
+        thread = threading.Thread(
+            target=_run_local_apply_worker,
+            args=(user_id, job),
+            daemon=True,
+        )
+        thread.start()
+        return JSONResponse({"launched": True, "job_id": job_id, "status": "QUEUED"})
+    except PermissionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=401)
+    except Exception as exc:
+        return _error_response(exc)
+
+
 app = Starlette(
     routes=[
         Route("/health", health, methods=["GET"]),
@@ -187,6 +254,7 @@ app = Starlette(
         Route("/ingest/text", ingest_text_endpoint, methods=["POST"]),
         Route("/ingest/screenshots", ingest_screenshots_endpoint, methods=["POST"]),
         Route("/jobs/{job_id}/tailor", tailor_job_endpoint, methods=["POST"]),
+        Route("/jobs/{job_id}/apply-local", apply_local_endpoint, methods=["POST"]),
     ],
     middleware=[
         Middleware(
@@ -194,7 +262,8 @@ app = Starlette(
             allow_origins=_allowed_origins(),
             allow_methods=["GET", "POST", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
-        )
+            allow_private_network=True,
+        ),
     ],
 )
 

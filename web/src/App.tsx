@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { Briefcase, User, Plus, LogOut, MailCheck, RefreshCw } from "lucide-react";
 import { supabase } from "./lib/supabase";
-import { isBackendApiConfigured, syncGoogleRefreshToken } from "./lib/api";
+import { isBackendApiConfigured, launchLocalApply, syncGoogleRefreshToken } from "./lib/api";
 import { popLatestSharedPayload } from "./lib/shareStore";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfilePage } from "./pages/ProfilePage";
@@ -244,8 +244,10 @@ export function App() {
           <JobQueue
             jobs={jobs}
             loading={loadingJobs}
+            accessToken={session.access_token}
             onSelectJob={(job) => setSelectedJob(job)}
             onBulkUpdateStatus={handleBulkUpdateStatus}
+            onApplyWithAgent={(job) => launchLocalApply(session.access_token, job.id)}
           />
         ) : (
           <ProfilePage

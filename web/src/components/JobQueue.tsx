@@ -22,8 +22,10 @@ import type { JobRecord, JobStatus, WorkModelTag } from "../types";
 interface JobQueueProps {
   jobs: JobRecord[];
   loading: boolean;
+  accessToken: string;
   onSelectJob: (job: JobRecord) => void;
   onBulkUpdateStatus: (jobIds: string[], status: JobStatus) => Promise<void>;
+  onApplyWithAgent?: (job: JobRecord) => Promise<{ launched: boolean; message: string }>;
 }
 
 type WorkFilter = "ALL" | "INDIA_LOCAL" | "GLOBAL_REMOTE";
@@ -120,7 +122,13 @@ function statusPillClass(status: JobStatus): string {
   }
 }
 
-export function JobQueue({ jobs, loading, onSelectJob, onBulkUpdateStatus }: JobQueueProps) {
+export function JobQueue({
+  jobs,
+  loading,
+  onSelectJob,
+  onBulkUpdateStatus,
+  onApplyWithAgent,
+}: JobQueueProps) {
   const [search, setSearch] = useState("");
   const [workFilter, setWorkFilter] = useState<WorkFilter>("ALL");
   const [statusFilter, setStatusFilter] = useState<string>("ACTIVE");
@@ -129,6 +137,8 @@ export function JobQueue({ jobs, loading, onSelectJob, onBulkUpdateStatus }: Job
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [previewJobId, setPreviewJobId] = useState<string | null>(null);
   const [busyBulk, setBusyBulk] = useState(false);
+  const [launchingId, setLaunchingId] = useState<string | null>(null);
+  const [agentNotice, setAgentNotice] = useState<{ launched: boolean; text: string } | null>(null);
 
   const statsSummary = useMemo(() => {
     const active = jobs.filter(
@@ -559,11 +569,26 @@ export function JobQueue({ jobs, loading, onSelectJob, onBulkUpdateStatus }: Job
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => void onBulkUpdateStatus([activePreviewJob.id], "QUEUED")}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
+                      disabled={launchingId === activePreviewJob.id}
+                      onClick={async () => {
+                        setLaunchingId(activePreviewJob.id);
+                        setAgentNotice(null);
+                        try {
+                          await onBulkUpdateStatus([activePreviewJob.id], "QUEUED");
+                          if (onApplyWithAgent) {
+                            const res = await onApplyWithAgent(activePreviewJob);
+                            setAgentNotice({ launched: res.launched, text: res.message });
+                          }
+                        } finally {
+                          setLaunchingId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer"
                     >
                       <Send className="h-3.5 w-3.5" />
-                      {activePreviewJob.status === "QUEUED" ? "Queued" : "Queue to Apply"}
+                      {launchingId === activePreviewJob.id
+                        ? "Starting AI Agent..."
+                        : "Apply with AI Agent"}
                     </button>
 
                     <button
@@ -586,6 +611,18 @@ export function JobQueue({ jobs, loading, onSelectJob, onBulkUpdateStatus }: Job
                       </a>
                     )}
                   </div>
+
+                  {agentNotice && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs ${
+                        agentNotice.launched
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
+                          : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                      }`}
+                    >
+                      {agentNotice.text}
+                    </div>
+                  )}
                 </div>
 
                 {/* Preview Body */}

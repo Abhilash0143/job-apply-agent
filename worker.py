@@ -272,6 +272,7 @@ def process_queued_job(
     headless: bool = False,
     wait_for_auth: bool = True,
     pause_for_confirmation: bool = False,
+    keep_open_for_user: bool = False,
     dry_run: bool = False,
     action_delay: Optional[tuple[float, float]] = None,
     client: Any = None,
@@ -380,6 +381,16 @@ def process_queued_job(
                         f"\n[READY_TO_SUBMIT] Review {job.get('title')} @ {job.get('company')} "
                         f"in the open browser and press Enter when finished..."
                     )
+                elif keep_open_for_user and not headless:
+                    # Keep the headed browser open up to 20 minutes until the user closes it.
+                    deadline = time.monotonic() + 1200
+                    while time.monotonic() < deadline:
+                        try:
+                            if not any(not p.is_closed() for p in context.pages):
+                                break
+                            time.sleep(1.0)
+                        except Exception:
+                            break
 
                 return {
                     "job_id": job_id,

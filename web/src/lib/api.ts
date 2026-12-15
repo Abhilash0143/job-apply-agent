@@ -113,3 +113,44 @@ export async function tailorResumeViaBackend(
     { method: "POST" }
   );
 }
+
+const LOCAL_AGENT_BASE = (
+  (import.meta.env.VITE_LOCAL_AGENT_URL as string | undefined) || "http://127.0.0.1:8000"
+).replace(/\/$/, "");
+
+export async function launchLocalApply(
+  accessToken: string,
+  jobId: string
+): Promise<{ launched: boolean; message: string }> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 3500);
+
+  try {
+    const resp = await fetch(`${LOCAL_AGENT_BASE}/jobs/${jobId}/apply-local`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => "");
+      return {
+        launched: false,
+        message: text || `Queued! Local agent returned ${resp.status}; run python worker.py on your PC.`,
+      };
+    }
+    return {
+      launched: true,
+      message: "AI Agent launched Chrome on your PC — review the pre-filled form & click Submit.",
+    };
+  } catch {
+    return {
+      launched: false,
+      message:
+        "Job queued! Run `python -m uvicorn src.api:app --host 127.0.0.1 --port 8000` or `python worker.py` on your PC to open Chrome.",
+    };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}

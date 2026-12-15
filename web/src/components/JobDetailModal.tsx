@@ -13,7 +13,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { supabase } from "../lib/supabase";
-import { isBackendApiConfigured, tailorResumeViaBackend } from "../lib/api";
+import { isBackendApiConfigured, launchLocalApply, tailorResumeViaBackend } from "../lib/api";
 import { OutreachDrawer } from "./OutreachDrawer";
 import type { JobRecord, JobStatus, ScreeningAnswer, TailoredResumeRow } from "../types";
 
@@ -37,6 +37,7 @@ export function JobDetailModal({
   const [answers, setAnswers] = useState<ScreeningAnswer[]>([]);
   const [loadingPdf, setLoadingPdf] = useState(false);
   const [tailoring, setTailoring] = useState(false);
+  const [launchingApply, setLaunchingApply] = useState(false);
   const [savingAnswers, setSavingAnswers] = useState(false);
   const [showOutreach, setShowOutreach] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -128,6 +129,18 @@ export function JobDetailModal({
     if (!error && data) {
       onJobUpdated(data as JobRecord);
       setNotice(`Job marked as ${status.replace(/_/g, " ")}.`);
+    }
+  }
+
+  async function handleApplyWithAgent() {
+    if (!job) return;
+    setLaunchingApply(true);
+    try {
+      await handleUpdateStatus("QUEUED");
+      const res = await launchLocalApply(accessToken, job.id);
+      setNotice(res.message);
+    } finally {
+      setLaunchingApply(false);
     }
   }
 
@@ -390,10 +403,12 @@ export function JobDetailModal({
               </button>
               <button
                 type="button"
-                onClick={() => void handleUpdateStatus("QUEUED")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                disabled={launchingApply}
+                onClick={() => void handleApplyWithAgent()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
-                <Send className="h-3.5 w-3.5" /> Queue for Worker
+                {launchingApply ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                {launchingApply ? "Starting Agent..." : "Apply with AI Agent"}
               </button>
             </div>
           </div>
