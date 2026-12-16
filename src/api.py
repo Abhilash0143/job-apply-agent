@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import os
 import traceback
 from typing import Any, Optional
@@ -20,7 +21,7 @@ from src.db import get_supabase_client, save_oauth_refresh_token
 from src.discovery import run_discovery
 from src.ingest import ingest_from_screenshots, ingest_from_text, ingest_from_url
 from src.profile_parser import parse_and_save_profile
-from src.tailor import tailor_resume_for_job
+from src.tailor import tailor_resume_for_job, tailor_resume_from_jd
 
 
 def _allowed_origins() -> list[str]:
@@ -169,26 +170,32 @@ async def ingest_screenshots_endpoint(request: Request) -> JSONResponse:
         return _error_response(exc)
 
 
+async def _parse_json_dict(request: Request) -> dict[str, Any]:
+    try:
+        parsed = await request.json()
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _extract_tailor_options(body: dict[str, Any]) -> tuple[Optional[str], Optional[list[str]], bool]:
+    custom_instructions = str(body.get("custom_instructions") or "").strip() or None
+    raw_extra = body.get("extra_keywords")
+    extra_keywords = (
+        [str(k).strip() for k in raw_extra if str(k).strip()]
+        if isinstance(raw_extra, list)
+        else None
+    )
+    save_extra = bool(body.get("save_extra_keywords", False))
+    return custom_instructions, extra_keywords, save_extra
+
+
 async def tailor_job_endpoint(request: Request) -> JSONResponse:
     try:
         user_id = _authenticate_request(request)
         job_id = request.path_params["job_id"]
-        body: dict[str, Any] = {}
-        try:
-            parsed = await request.json()
-            if isinstance(parsed, dict):
-                body = parsed
-        except Exception:
-            body = {}
-
-        custom_instructions = str(body.get("custom_instructions") or "").strip() or None
-        raw_extra = body.get("extra_keywords")
-        extra_keywords = (
-            [str(k).strip() for k in raw_extra if str(k).strip()]
-            if isinstance(raw_extra, list)
-            else None
-        )
-        save_extra = bool(body.get("save_extra_keywords", False))
+        body = await _parse_json_dict(request)
+        custom_instructions, extra_keywords, save_extra = _extract_tailor_options(body)
 
         res = await anyio.to_thread.run_sync(
             lambda: tailor_resume_for_job(
@@ -208,6 +215,49 @@ async def tailor_job_endpoint(request: Request) -> JSONResponse:
                 "matched_keywords": res.get("matched_keywords", []),
                 "missing_keywords": res.get("missing_keywords", []),
                 "keyword_match_pct": res.get("keyword_match_pct", 0),
+            }
+        )
+    except PermissionError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=401)
+    except Exception as exc:
+        return _error_response(exc)
+
+
+async def tailor_jd_endpoint(request: Request) -> JSONResponse:
+    """Tailor a single-page resume directly from pasted JD text without creating a job/company."""
+    try:
+        user_id = _authenticate_request(request)
+        body = await _parse_json_dict(request)
+        jd_text = str(body.get("jd_text") or "").strip()
+        if len(jd_text) < 60:
+            return JSONResponse(
+                {"error": "Paste at least 60 characters of the job description."},
+                status_code=400,
+            )
+        role_title = str(body.get("role_title") or "").strip() or None
+        custom_instructions, extra_keywords, save_extra = _extract_tailor_options(body)
+
+        res = await anyio.to_thread.run_sync(
+            lambda: tailor_resume_from_jd(
+                user_id=user_id,
+                jd_text=jd_text,
+                role_title=role_title,
+                custom_instructions=custom_instructions,
+                extra_keywords=extra_keywords,
+                save_extra_keywords_to_profile=save_extra,
+            )
+        )
+        pdf_b64 = base64.b64encode(res["pdf_bytes"]).decode("ascii")
+        return JSONResponse(
+            {
+                "pdf_base64": pdf_b64,
+                "candidate_name": res.get("candidate_name", "Candidate"),
+                "role_title": res.get("role_title", "Target Role"),
+                "tailoring_mode": res.get("tailoring_mode"),
+                "matched_keywords": res.get("matched_keywords", []),
+                "missing_keywords": res.get("missing_keywords", []),
+                "keyword_match_pct": res.get("keyword_match_pct", 0),
+                "metrics": res.get("metrics", {}),
             }
         )
     except PermissionError as exc:
@@ -269,6 +319,7 @@ app = Starlette(
         Route("/ingest/screenshots", ingest_screenshots_endpoint, methods=["POST"]),
         Route("/jobs/discover", discover_jobs_endpoint, methods=["POST"]),
         Route("/jobs/{job_id}/tailor", tailor_job_endpoint, methods=["POST"]),
+        Route("/resume/tailor-jd", tailor_jd_endpoint, methods=["POST"]),
     ],
     middleware=[
         Middleware(

@@ -1,21 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Briefcase, User, Plus, LogOut, MailCheck, RefreshCw } from "lucide-react";
+import {
+  Briefcase,
+  CheckCircle2,
+  FileText,
+  FolderPlus,
+  LogOut,
+  MailCheck,
+  Plus,
+  RefreshCw,
+  User,
+} from "lucide-react";
 import { supabase } from "./lib/supabase";
 import {
   isBackendApiConfigured,
   syncGoogleRefreshToken,
   triggerDiscoveryViaBackend,
 } from "./lib/api";
+import { isManualImportedJob } from "./lib/jobHelpers";
 import { popLatestSharedPayload } from "./lib/shareStore";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { JobQueue } from "./components/JobQueue";
 import { JobDetailModal } from "./components/JobDetailModal";
 import { QuickTailorDrawer } from "./components/QuickTailorDrawer";
+import { StandaloneTailorPage } from "./components/StandaloneTailorPage";
 import type { JobRecord, JobStatus, SharedPayload, TailoredResumeRow } from "./types";
 
-type ActiveTab = "queue" | "profile";
+type ActiveTab = "queue" | "imported" | "applied" | "tailor" | "profile";
 
 const AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
 
@@ -93,7 +105,6 @@ export function App() {
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      // Avoid recreating state / re-fetching listings when Supabase silently refreshes tokens on tab focus
       if (event === "TOKEN_REFRESHED") {
         setSession((prev) =>
           prev?.access_token === nextSession?.access_token ? prev : nextSession
@@ -180,7 +191,6 @@ export function App() {
     }
     void fetchJobs(false);
 
-    // Periodic 15-minute background refresh only when elapsed
     const timer = window.setInterval(() => {
       void fetchJobs(false);
     }, AUTO_REFRESH_INTERVAL_MS);
@@ -211,6 +221,23 @@ export function App() {
       active = false;
     };
   }, [userId]);
+
+  const tabCounts = useMemo(() => {
+    let crawled = 0;
+    let imported = 0;
+    let applied = 0;
+    for (const job of jobs) {
+      if (job.status === "INELIGIBLE" || job.work_model_tag === "INELIGIBLE") continue;
+      if (job.status === "SUBMITTED") {
+        applied += 1;
+        continue;
+      }
+      if (["ARCHIVED", "EXPIRED", "SKIPPED"].includes(job.status)) continue;
+      if (isManualImportedJob(job)) imported += 1;
+      else crawled += 1;
+    }
+    return { crawled, imported, applied };
+  }, [jobs]);
 
   async function handleBulkUpdateStatus(jobIds: string[], status: JobStatus) {
     if (!supabase || !userId || jobIds.length === 0) return;
@@ -275,6 +302,35 @@ export function App() {
     session.user.email?.split("@")[0] ||
     "Candidate";
 
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    mobileLabel: string;
+    count?: number;
+    icon: typeof Briefcase;
+  }[] = [
+    { id: "queue", label: "Jobs", mobileLabel: "Jobs", count: tabCounts.crawled, icon: Briefcase },
+    {
+      id: "imported",
+      label: "My Added",
+      mobileLabel: "Added",
+      count: tabCounts.imported,
+      icon: FolderPlus,
+    },
+    {
+      id: "applied",
+      label: "Applied",
+      mobileLabel: "Applied",
+      count: tabCounts.applied,
+      icon: CheckCircle2,
+    },
+    { id: "tailor", label: "Tailor JD", mobileLabel: "Tailor JD", icon: FileText },
+    { id: "profile", label: "Profile", mobileLabel: "Profile", icon: User },
+  ];
+
+  const isBoardTab =
+    activeTab === "queue" || activeTab === "imported" || activeTab === "applied";
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Navbar */}
@@ -290,39 +346,41 @@ export function App() {
               AS Job Portal
             </span>
             {gmailConnected && (
-              <span className="hidden md:inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
+              <span className="hidden lg:inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
                 <MailCheck className="h-3 w-3" /> Gmail Linked
               </span>
             )}
           </div>
 
           <nav className="flex items-center gap-1.5 sm:gap-2">
-            {/* Desktop Tab Switcher */}
-            <div className="hidden sm:flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab("queue")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  activeTab === "queue"
-                    ? "bg-blue-50 text-blue-700 border border-blue-200"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <Briefcase className="h-3.5 w-3.5" />
-                <span>Jobs</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("profile")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                  activeTab === "profile"
-                    ? "bg-blue-50 text-blue-700 border border-blue-200"
-                    : "text-slate-600 hover:bg-slate-100"
-                }`}
-              >
-                <User className="h-3.5 w-3.5" />
-                <span>Profile &amp; Resume</span>
-              </button>
+            {/* Desktop Tabs */}
+            <div className="hidden md:flex items-center gap-1">
+              {navItems.map(({ id, label, count, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTab(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    activeTab === id
+                      ? "bg-blue-50 text-blue-700 border border-blue-200"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                  {typeof count === "number" && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                        activeTab === id
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-100 text-slate-600"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
 
             <button
@@ -337,7 +395,7 @@ export function App() {
               <span>Add Job</span>
             </button>
 
-            {activeTab === "queue" && (
+            {isBoardTab && (
               <button
                 type="button"
                 aria-label="Refresh job list"
@@ -361,32 +419,32 @@ export function App() {
           </nav>
         </div>
 
-        {/* Mobile Tab Switcher Strip */}
-        <div className="sm:hidden border-t border-slate-100 px-3 py-1.5 grid grid-cols-2 gap-2 bg-slate-50/70">
-          <button
-            type="button"
-            onClick={() => setActiveTab("queue")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition cursor-pointer ${
-              activeTab === "queue"
-                ? "bg-white text-blue-700 border border-blue-200 shadow-2xs"
-                : "text-slate-600"
-            }`}
-          >
-            <Briefcase className="h-3.5 w-3.5" />
-            <span>Jobs Board</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab("profile")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold transition cursor-pointer ${
-              activeTab === "profile"
-                ? "bg-white text-blue-700 border border-blue-200 shadow-2xs"
-                : "text-slate-600"
-            }`}
-          >
-            <User className="h-3.5 w-3.5" />
-            <span>Profile &amp; Resume</span>
-          </button>
+        {/* Mobile Scrollable Tab Strip */}
+        <div className="md:hidden border-t border-slate-100 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto bg-slate-50/80">
+          {navItems.map(({ id, mobileLabel, count, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === id
+                  ? "bg-white text-blue-700 border border-blue-200 shadow-2xs"
+                  : "text-slate-600"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{mobileLabel}</span>
+              {typeof count === "number" && (
+                <span
+                  className={`rounded-full px-1.5 text-[10px] ${
+                    activeTab === id ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-700"
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
       </header>
 
@@ -405,8 +463,15 @@ export function App() {
           </div>
         )}
 
-        {activeTab === "queue" ? (
+        {isBoardTab && (
           <JobQueue
+            boardScope={
+              activeTab === "imported"
+                ? "IMPORTED"
+                : activeTab === "applied"
+                  ? "APPLIED"
+                  : "CRAWLED"
+            }
             jobs={jobs}
             tailoredByJobId={tailoredByJobId}
             loading={loadingJobs}
@@ -419,8 +484,21 @@ export function App() {
             onJobUpdated={handleJobUpdated}
             onTailoredUpdated={handleTailoredUpdated}
             onDiscoverLatest={handleDiscoverLatest}
+            onOpenAddJob={() => {
+              setSharedPayload(null);
+              setQuickTailorOpen(true);
+            }}
           />
-        ) : (
+        )}
+
+        {activeTab === "tailor" && (
+          <StandaloneTailorPage
+            accessToken={session.access_token}
+            candidateName={effectiveCandidateName}
+          />
+        )}
+
+        {activeTab === "profile" && (
           <ProfilePage
             userId={session.user.id}
             accessToken={session.access_token}
@@ -445,7 +523,10 @@ export function App() {
         accessToken={session.access_token}
         initialSharePayload={sharedPayload}
         onClose={() => setQuickTailorOpen(false)}
-        onIngested={() => void fetchJobs(true)}
+        onIngested={() => {
+          setActiveTab("imported");
+          void fetchJobs(true);
+        }}
       />
     </div>
   );

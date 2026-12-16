@@ -134,6 +134,33 @@ export async function tailorResumeViaBackend(
   );
 }
 
+export interface TailorFromJdPayload extends TailorResumeOptions {
+  jd_text: string;
+  role_title?: string;
+}
+
+export interface TailorFromJdResponse {
+  pdf_base64: string;
+  candidate_name: string;
+  role_title: string;
+  tailoring_mode?: string;
+  matched_keywords: string[];
+  missing_keywords: string[];
+  keyword_match_pct: number;
+  metrics?: Record<string, unknown>;
+}
+
+export async function tailorResumeFromJdViaBackend(
+  accessToken: string,
+  payload: TailorFromJdPayload
+): Promise<TailorFromJdResponse> {
+  return authedFetch<TailorFromJdResponse>("/resume/tailor-jd", accessToken, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function triggerDiscoveryViaBackend(
   accessToken: string,
   options?: { search_query?: string; max_evaluations?: number }

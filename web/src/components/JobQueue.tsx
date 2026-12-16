@@ -9,6 +9,7 @@ import {
   FileCheck2,
   Loader2,
   MapPin,
+  Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
@@ -21,6 +22,7 @@ import {
   getExperienceBadge,
   GLOBAL_TAGS,
   INDIA_TAGS,
+  isManualImportedJob,
   isWithinDays,
   jobApplyHref,
   matchesExperienceFilter,
@@ -30,9 +32,13 @@ import {
   workModelMeta,
 } from "../lib/jobHelpers";
 import { JobWorkspace } from "./JobWorkspace";
+import { ProgressLoader } from "./ProgressLoader";
 import type { JobRecord, JobStatus, TailoredResumeRow } from "../types";
 
+export type BoardScope = "CRAWLED" | "IMPORTED" | "APPLIED";
+
 interface JobQueueProps {
+  boardScope: BoardScope;
   jobs: JobRecord[];
   tailoredByJobId: Record<string, TailoredResumeRow>;
   loading: boolean;
@@ -45,12 +51,14 @@ interface JobQueueProps {
   onJobUpdated: (updated: JobRecord) => void;
   onTailoredUpdated: (jobId: string, row: TailoredResumeRow) => void;
   onDiscoverLatest: () => Promise<void>;
+  onOpenAddJob?: () => void;
 }
 
 type WorkFilter = "ALL" | "INDIA_LOCAL" | "INDIA_REMOTE" | "GLOBAL_REMOTE";
 type SortMode = "BEST_FIT" | "NEWEST";
 
 export function JobQueue({
+  boardScope,
   jobs,
   tailoredByJobId,
   loading,
@@ -63,6 +71,7 @@ export function JobQueue({
   onJobUpdated,
   onTailoredUpdated,
   onDiscoverLatest,
+  onOpenAddJob,
 }: JobQueueProps) {
   const [search, setSearch] = useState("");
   const [workFilter, setWorkFilter] = useState<WorkFilter>("ALL");
@@ -78,31 +87,49 @@ export function JobQueue({
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setStatusFilter("ACTIVE");
+  }, [boardScope]);
+
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (workFilter !== "ALL") count += 1;
     if (expFilter !== "ALL") count += 1;
     if (sourceFilter !== "ALL") count += 1;
     if (statusFilter !== "ACTIVE") count += 1;
-    if (maxAgeDays !== 15) count += 1;
+    if (maxAgeDays !== 15 && boardScope === "CRAWLED") count += 1;
     if (onlyTailored) count += 1;
     return count;
-  }, [workFilter, expFilter, sourceFilter, statusFilter, maxAgeDays, onlyTailored]);
+  }, [workFilter, expFilter, sourceFilter, statusFilter, maxAgeDays, onlyTailored, boardScope]);
+
+  const scopedJobs = useMemo(() => {
+    return jobs.filter((job) => {
+      if (job.status === "INELIGIBLE" || job.work_model_tag === "INELIGIBLE") return false;
+      if (boardScope === "APPLIED") {
+        return job.status === "SUBMITTED";
+      }
+      if (job.status === "SUBMITTED") return false;
+      const imported = isManualImportedJob(job);
+      return boardScope === "IMPORTED" ? imported : !imported;
+    });
+  }, [jobs, boardScope]);
 
   const visibleJobs = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    return jobs
+    return scopedJobs
       .filter((job) => {
-        if (!isWithinDays(job.posted_at, maxAgeDays)) return false;
-        if (job.status === "INELIGIBLE" || job.work_model_tag === "INELIGIBLE") return false;
+        if (boardScope === "CRAWLED" && !isWithinDays(job.posted_at, maxAgeDays)) return false;
 
-        if (statusFilter === "ACTIVE") {
-          if (job.status === "ARCHIVED" || job.status === "EXPIRED" || job.status === "SKIPPED") {
+        if (boardScope !== "APPLIED") {
+          if (statusFilter === "ACTIVE") {
+            if (job.status === "ARCHIVED" || job.status === "EXPIRED" || job.status === "SKIPPED") {
+              return false;
+            }
+          } else if (job.status !== statusFilter) {
             return false;
           }
-        } else if (job.status !== statusFilter) {
-          return false;
         }
 
         if (workFilter === "INDIA_LOCAL" && job.work_model_tag !== "INDIA_ONSITE_HYBRID") {
@@ -141,16 +168,17 @@ export function JobQueue({
         return true;
       })
       .sort((a, b) => {
-        if (sortMode === "BEST_FIT") {
+        if (sortMode === "BEST_FIT" && boardScope !== "APPLIED") {
           const fitDiff = (b.fit_score ?? 0) - (a.fit_score ?? 0);
           if (fitDiff !== 0) return fitDiff;
         }
-        const aTime = Date.parse(a.posted_at || a.discovered_at) || 0;
-        const bTime = Date.parse(b.posted_at || b.discovered_at) || 0;
+        const aTime = Date.parse(a.updated_at || a.posted_at || a.discovered_at) || 0;
+        const bTime = Date.parse(b.updated_at || b.posted_at || b.discovered_at) || 0;
         return bTime - aTime;
       });
   }, [
-    jobs,
+    scopedJobs,
+    boardScope,
     tailoredByJobId,
     search,
     workFilter,
@@ -178,10 +206,8 @@ export function JobQueue({
   );
 
   const stats = useMemo(() => {
-    const active = jobs.filter(
-      (j) =>
-        j.work_model_tag !== "INELIGIBLE" &&
-        !["INELIGIBLE", "ARCHIVED", "EXPIRED", "SKIPPED"].includes(j.status)
+    const active = scopedJobs.filter(
+      (j) => !["ARCHIVED", "EXPIRED", "SKIPPED"].includes(j.status)
     );
     return {
       total: active.length,
@@ -189,7 +215,7 @@ export function JobQueue({
       remote: active.filter((j) => GLOBAL_TAGS.includes(j.work_model_tag)).length,
       tailored: active.filter((j) => Boolean(tailoredByJobId[j.id])).length,
     };
-  }, [jobs, tailoredByJobId]);
+  }, [scopedJobs, tailoredByJobId]);
 
   function resetAllFilters() {
     setSearch("");
@@ -231,21 +257,27 @@ export function JobQueue({
 
   return (
     <div className="space-y-3 sm:space-y-4">
-      {/* Search + Mobile Filter Toggle + Crawl Bar */}
+      {/* Search + Mobile Filter Toggle + Scope Action */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4 shadow-2xs space-y-3">
         <div className="flex flex-col md:flex-row gap-2.5">
           <div className="relative flex-1">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search roles, companies, React, Node.js, Bengaluru..."
+              placeholder={
+                boardScope === "IMPORTED"
+                  ? "Search your added companies, roles, or skills..."
+                  : boardScope === "APPLIED"
+                    ? "Search submitted applications..."
+                    : "Search roles, companies, React, Node.js, Bengaluru..."
+              }
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full rounded-lg bg-slate-50 border border-slate-300 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
             />
           </div>
 
-          {/* Mobile Action Strip: Filters toggle, Sort, Crawl */}
+          {/* Mobile Action Strip */}
           <div className="flex items-center justify-between gap-2 md:hidden">
             <button
               type="button"
@@ -278,24 +310,42 @@ export function JobQueue({
               </select>
             </div>
 
-            <button
-              type="button"
-              disabled={discovering}
-              onClick={() => void onDiscoverLatest()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white cursor-pointer ml-auto"
-            >
-              {discovering ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span>{discovering ? "Crawling..." : "Crawl"}</span>
-            </button>
+            {boardScope === "CRAWLED" ? (
+              <button
+                type="button"
+                disabled={discovering}
+                onClick={() => void onDiscoverLatest()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-2 text-xs font-semibold text-white cursor-pointer ml-auto"
+              >
+                {discovering ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                <span>{discovering ? "Crawling..." : "Crawl"}</span>
+              </button>
+            ) : (
+              onOpenAddJob &&
+              boardScope === "IMPORTED" && (
+                <button
+                  type="button"
+                  onClick={onOpenAddJob}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-2 text-xs font-semibold text-white cursor-pointer ml-auto"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Company</span>
+                </button>
+              )
+            )}
           </div>
         </div>
 
-        {/* Structured Filters Grid: Collapsible on Mobile, Always Open on Desktop */}
-        <div className={`${filtersOpenMobile ? "block" : "hidden"} md:block pt-2 md:pt-0 border-t md:border-t-0 border-slate-100`}>
+        {/* Structured Filters Grid */}
+        <div
+          className={`${
+            filtersOpenMobile ? "block" : "hidden"
+          } md:block pt-2 md:pt-0 border-t md:border-t-0 border-slate-100`}
+        >
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             <label className="block space-y-1">
               <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -330,22 +380,24 @@ export function JobQueue({
               </select>
             </label>
 
-            <label className="block space-y-1">
-              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Posted
-              </span>
-              <select
-                aria-label="Posted Within"
-                value={maxAgeDays}
-                onChange={(e) => setMaxAgeDays(Number(e.target.value))}
-                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
-              >
-                <option value={1}>Last 24 hours</option>
-                <option value={3}>Last 3 days</option>
-                <option value={7}>Last 7 days</option>
-                <option value={15}>Last 15 days</option>
-              </select>
-            </label>
+            {boardScope === "CRAWLED" && (
+              <label className="block space-y-1">
+                <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Posted
+                </span>
+                <select
+                  aria-label="Posted Within"
+                  value={maxAgeDays}
+                  onChange={(e) => setMaxAgeDays(Number(e.target.value))}
+                  className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+                >
+                  <option value={1}>Last 24 hours</option>
+                  <option value={3}>Last 3 days</option>
+                  <option value={7}>Last 7 days</option>
+                  <option value={15}>Last 15 days</option>
+                </select>
+              </label>
+            )}
 
             <label className="block space-y-1">
               <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -364,23 +416,24 @@ export function JobQueue({
               </select>
             </label>
 
-            <label className="block space-y-1">
-              <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                Status
-              </span>
-              <select
-                aria-label="Status"
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
-              >
-                <option value="ACTIVE">All Active</option>
-                <option value="DISCOVERED">New</option>
-                <option value="SHORTLISTED">Saved</option>
-                <option value="SUBMITTED">Applied</option>
-                <option value="ARCHIVED">Archived</option>
-              </select>
-            </label>
+            {boardScope !== "APPLIED" && (
+              <label className="block space-y-1">
+                <span className="md:hidden text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Status
+                </span>
+                <select
+                  aria-label="Status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="w-full rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-blue-600"
+                >
+                  <option value="ACTIVE">All Active</option>
+                  <option value="DISCOVERED">New</option>
+                  <option value="SHORTLISTED">Saved</option>
+                  <option value="ARCHIVED">Archived</option>
+                </select>
+              </label>
+            )}
 
             <div className="hidden md:flex items-center gap-1 rounded-lg bg-white border border-slate-300 px-2.5 py-2 text-xs text-slate-700">
               <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
@@ -413,7 +466,12 @@ export function JobQueue({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-slate-600">
             <span>
-              <strong className="text-slate-900">{visibleJobs.length}</strong> roles
+              <strong className="text-slate-900">{visibleJobs.length}</strong>{" "}
+              {boardScope === "APPLIED"
+                ? "applied"
+                : boardScope === "IMPORTED"
+                  ? "added"
+                  : "active"}
             </span>
             <span className="text-slate-300">&bull;</span>
             <span>{stats.india} India</span>
@@ -447,44 +505,77 @@ export function JobQueue({
               <span>Select all</span>
             </button>
 
-            <button
-              type="button"
-              disabled={discovering}
-              onClick={() => void onDiscoverLatest()}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-            >
-              {discovering ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              {discovering ? "Crawling Boards..." : "Crawl Latest Jobs"}
-            </button>
+            {boardScope === "CRAWLED" && (
+              <button
+                type="button"
+                disabled={discovering}
+                onClick={() => void onDiscoverLatest()}
+                className="hidden md:inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-60 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                {discovering ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" />
+                )}
+                {discovering ? "Crawling Boards..." : "Crawl Latest Jobs"}
+              </button>
+            )}
+
+            {boardScope === "IMPORTED" && onOpenAddJob && (
+              <button
+                type="button"
+                onClick={onOpenAddJob}
+                className="hidden md:inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Company / Job
+              </button>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Animated Crawl Percentage Loader */}
+      <ProgressLoader
+        active={discovering}
+        mode="discover"
+        title="Scanning Global & India Job Boards..."
+      />
 
       {/* Bulk Action Strip */}
       {selectedIds.size > 0 && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-semibold text-blue-900">{selectedIds.size} selected</span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulk("SHORTLISTED")}
-              className="inline-flex items-center gap-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 px-2.5 py-1.5 font-semibold text-blue-800 cursor-pointer"
-            >
-              <Bookmark className="h-3.5 w-3.5" /> Save
-            </button>
-            <button
-              type="button"
-              disabled={bulkBusy}
-              onClick={() => void runBulk("SUBMITTED")}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 font-semibold text-white cursor-pointer"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" /> Applied
-            </button>
+            {boardScope === "APPLIED" ? (
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void runBulk("SHORTLISTED")}
+                className="inline-flex items-center gap-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 px-2.5 py-1.5 font-semibold text-blue-800 cursor-pointer"
+              >
+                <Bookmark className="h-3.5 w-3.5" /> Move Back to Saved
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void runBulk("SHORTLISTED")}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white border border-blue-200 hover:bg-blue-100 px-2.5 py-1.5 font-semibold text-blue-800 cursor-pointer"
+                >
+                  <Bookmark className="h-3.5 w-3.5" /> Save
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void runBulk("SUBMITTED")}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 font-semibold text-white cursor-pointer"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Mark Applied
+                </button>
+              </>
+            )}
             <button
               type="button"
               disabled={bulkBusy}
@@ -511,10 +602,29 @@ export function JobQueue({
         </div>
       ) : visibleJobs.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-8 sm:p-12 text-center space-y-2.5">
-          <p className="text-sm font-semibold text-slate-800">No jobs match your current filters.</p>
-          <p className="text-xs text-slate-500">
-            Broaden your filters or click <strong>Crawl Latest Jobs</strong> to fetch new openings.
+          <p className="text-sm font-semibold text-slate-800">
+            {boardScope === "IMPORTED"
+              ? "No manually added companies or jobs yet."
+              : boardScope === "APPLIED"
+                ? "No submitted applications yet."
+                : "No jobs match your current filters."}
           </p>
+          <p className="text-xs text-slate-500">
+            {boardScope === "IMPORTED"
+              ? "Use Add Company / Job whenever you want to save an external listing and track it here."
+              : boardScope === "APPLIED"
+                ? "Jobs you mark as Applied move here cleanly out of your active queue."
+                : "Broaden your filters or click Crawl Latest Jobs to fetch new openings."}
+          </p>
+          {boardScope === "IMPORTED" && onOpenAddJob && (
+            <button
+              type="button"
+              onClick={onOpenAddJob}
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Company / Job
+            </button>
+          )}
           {activeFilterCount > 0 && (
             <button
               type="button"
@@ -553,7 +663,6 @@ export function JobQueue({
                       : "border-slate-200 hover:border-slate-300"
                   }`}
                 >
-                  {/* Top Row: Avatar + Title/Company + Fit Badge */}
                   <div className="flex items-start gap-3">
                     <div
                       className={`h-9 w-9 rounded-lg ${companyBadgeColor(
@@ -591,7 +700,6 @@ export function JobQueue({
                     </div>
                   </div>
 
-                  {/* Badges Row */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${wm.cls}`}>
                       {wm.label}
@@ -614,7 +722,6 @@ export function JobQueue({
                     )}
                   </div>
 
-                  {/* Card Footer: Select checkbox + Direct Apply on Mobile */}
                   <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                     <button
                       type="button"

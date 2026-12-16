@@ -132,6 +132,23 @@ export function jobApplyHref(job: JobRecord): string | null {
   return `https://${url}`;
 }
 
+export function isManualImportedJob(job: JobRecord): boolean {
+  return (
+    (job.source || "").startsWith("manual_") ||
+    ["tier1_url", "tier2_text", "tier3_vision"].includes(job.source_tier || "")
+  );
+}
+
+export function base64ToPdfBlobUrl(pdfBase64: string): string {
+  const binary = window.atob(pdfBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: "application/pdf" });
+  return URL.createObjectURL(blob);
+}
+
 function sanitizeFilenamePart(value: string, fallback: string): string {
   const cleaned = value
     .trim()

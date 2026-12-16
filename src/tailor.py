@@ -662,39 +662,26 @@ def compute_resume_keyword_coverage(
     }
 
 
-def tailor_resume_for_job(
+def _compile_tailored_bundle_for_job(
     user_id: str,
-    job_id: str,
+    job: dict[str, Any],
     *,
-    dry_run: bool = False,
-    output_pdf_path: Optional[str | Path] = None,
+    sb: Any,
     gemini_client: Optional[genai.Client] = None,
     custom_instructions: Optional[str] = None,
     extra_keywords: Optional[list[str]] = None,
     save_extra_keywords_to_profile: bool = False,
+    output_pdf_path: Optional[str | Path] = None,
 ) -> dict[str, Any]:
-    """Tailor a user's resume for a job, compile PDF, upload to Storage, and save DB row."""
-    sb = get_supabase_client(use_service_role=True)
+    """Shared tailoring + single-page PDF balance helper used by both job & standalone JD tailoring."""
     profile_row = get_candidate_profile(user_id, client=sb)
     if not profile_row or not profile_row.get("profile_json"):
         raise ValueError(f"No parsed candidate_profiles.profile_json found for user {user_id}.")
 
-    job_res = (
-        sb.table("jobs")
-        .select("*")
-        .eq("id", job_id)
-        .eq("user_id", user_id)
-        .limit(1)
-        .execute()
-    )
-    if not job_res.data:
-        raise ValueError(f"Job {job_id} not found for user {user_id}.")
-    job = job_res.data[0]
-
     base_profile = CandidateProfile.model_validate(profile_row["profile_json"])
     profile, added_keywords = _merge_extra_skills(base_profile, extra_keywords)
 
-    if save_extra_keywords_to_profile and added_keywords and not dry_run:
+    if save_extra_keywords_to_profile and added_keywords:
         updated_profile_json = {
             **profile_row["profile_json"],
             "skills": profile.skills,
@@ -758,6 +745,108 @@ def tailor_resume_for_job(
             html_content = relaxed_html
             pdf_bytes = relaxed_bytes
             metrics = relaxed_metrics
+
+    return {
+        "candidate_name": profile.full_name or "Candidate",
+        "tailoring_mode": tailoring_mode,
+        "tailored": tailored,
+        "coverage": coverage,
+        "html_content": html_content,
+        "pdf_bytes": pdf_bytes,
+        "metrics": metrics,
+        "added_keywords": added_keywords,
+    }
+
+
+def tailor_resume_from_jd(
+    user_id: str,
+    jd_text: str,
+    *,
+    role_title: Optional[str] = None,
+    custom_instructions: Optional[str] = None,
+    extra_keywords: Optional[list[str]] = None,
+    save_extra_keywords_to_profile: bool = False,
+    gemini_client: Optional[genai.Client] = None,
+) -> dict[str, Any]:
+    """Ephemeral standalone tailoring from raw pasted JD without adding a company or job row."""
+    clean_jd = (jd_text or "").strip()
+    if len(clean_jd) < 60:
+        raise ValueError("Paste at least 60 characters of the job description.")
+
+    inferred_title = (role_title or "").strip()
+    if not inferred_title:
+        first_line = next((ln.strip() for ln in clean_jd.splitlines() if ln.strip()), "")
+        inferred_title = first_line[:80] if 3 <= len(first_line) <= 80 else "Target Role"
+
+    sb = get_supabase_client(use_service_role=True)
+    synthetic_job = {
+        "title": inferred_title,
+        "company": "Target Role",
+        "location": "",
+        "description": clean_jd[:12000],
+    }
+    bundle = _compile_tailored_bundle_for_job(
+        user_id,
+        synthetic_job,
+        sb=sb,
+        gemini_client=gemini_client,
+        custom_instructions=custom_instructions,
+        extra_keywords=extra_keywords,
+        save_extra_keywords_to_profile=save_extra_keywords_to_profile,
+    )
+    return {
+        "user_id": user_id,
+        "candidate_name": bundle["candidate_name"],
+        "role_title": inferred_title,
+        "tailoring_mode": bundle["tailoring_mode"],
+        "pdf_bytes": bundle["pdf_bytes"],
+        "metrics": bundle["metrics"],
+        **bundle["coverage"],
+    }
+
+
+def tailor_resume_for_job(
+    user_id: str,
+    job_id: str,
+    *,
+    dry_run: bool = False,
+    output_pdf_path: Optional[str | Path] = None,
+    gemini_client: Optional[genai.Client] = None,
+    custom_instructions: Optional[str] = None,
+    extra_keywords: Optional[list[str]] = None,
+    save_extra_keywords_to_profile: bool = False,
+) -> dict[str, Any]:
+    """Tailor a user's resume for a job, compile PDF, upload to Storage, and save DB row."""
+    sb = get_supabase_client(use_service_role=True)
+    job_res = (
+        sb.table("jobs")
+        .select("*")
+        .eq("id", job_id)
+        .eq("user_id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not job_res.data:
+        raise ValueError(f"Job {job_id} not found for user {user_id}.")
+    job = job_res.data[0]
+
+    bundle = _compile_tailored_bundle_for_job(
+        user_id,
+        job,
+        sb=sb,
+        gemini_client=gemini_client,
+        custom_instructions=custom_instructions,
+        extra_keywords=extra_keywords,
+        save_extra_keywords_to_profile=False if dry_run else save_extra_keywords_to_profile,
+        output_pdf_path=output_pdf_path,
+    )
+    tailored = bundle["tailored"]
+    coverage = bundle["coverage"]
+    tailoring_mode = bundle["tailoring_mode"]
+    html_content = bundle["html_content"]
+    pdf_bytes = bundle["pdf_bytes"]
+    metrics = bundle["metrics"]
+    added_keywords = bundle["added_keywords"]
 
     storage_path: Optional[str] = None
     pdf_url: Optional[str] = None
